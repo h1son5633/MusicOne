@@ -31,7 +31,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun PhonePlayerStage(state: MusicOneUiState, track: MusicTrack, visualTrack: MusicTrack, motion: PageMotion,
-    lyrics: Boolean, controlsBottomInset: Dp, controlsHeightPx: () -> Float,
+    lyrics: Boolean, controlsBottomInset: () -> Dp, controlsHeightPx: () -> Float,
     controlsHiddenProgress: () -> Float, viewModel: MusicPlaybackRuntime,
     contentActivated: Boolean,
     onLyricsDismiss: () -> Unit, contentHorizontalPadding: Dp, modifier: Modifier,
@@ -212,11 +212,11 @@ internal fun PhonePlayerStage(state: MusicOneUiState, track: MusicTrack, visualT
         val height = constraints.maxHeight
         val contentInset = contentHorizontalPadding.roundToPx().coerceAtLeast(0)
         val contentWidth = (width - contentInset * 2).coerceAtLeast(1)
-        val coverContentHeight = (height - controlsBottomInset.roundToPx()).coerceAtLeast(1)
+        val coverContentHeight = (height - controlsBottomInset().roundToPx()).coerceAtLeast(1)
         val header = phoneLyricsHeaderHeight(spec.lyricCoverSize.value).dp.roundToPx()
         lyricsMotion.dragTravelPx = phoneLyricsWindowTravel(height, header, lyricTopExtension, lyricTopExtension)
         // 使用原有开合行程；底部玻璃绘制仍保持现有参数。
-        lyricsMotion.controlsSpacePx = controlsBottomInset.toPx().coerceAtLeast(0f) + PLAYER_CONTROLS_BLUR_FADE_HEIGHT.toPx()
+        lyricsMotion.controlsSpacePx = controlsBottomInset().toPx().coerceAtLeast(0f) + PLAYER_CONTROLS_BLUR_FADE_HEIGHT.toPx()
         val infoHeight = 70.dp.roundToPx()
         val targetWidth = (contentWidth * spec.coverWidthFraction).roundToInt()
         val coverSide = minOf(targetWidth, (coverContentHeight - infoHeight - 24.dp.roundToPx()).coerceAtLeast(1), spec.coverMax.roundToPx())

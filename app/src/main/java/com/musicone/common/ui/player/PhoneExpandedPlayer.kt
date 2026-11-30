@@ -34,13 +34,15 @@ internal fun PhoneExpandedPlayer(
     val lyricsState = remember { androidx.compose.runtime.mutableStateOf<PhoneLyricsMotion?>(null) }
     val spec = LocalPlayerLayoutSpec.current
     val canHideControls = spec.mode == PlayerLayoutMode.COMPACT_SINGLE
-    val hiddenProgress = if (canHideControls) controls.progress else 0f
     val compactControls = ExperiencePreferences.options.compactPlayerControls
     var controlsHeightPx by remember(density, compactControls) {
         mutableIntStateOf(PlayerControlsHeightMemory.read(density, compactControls)
             ?: with(density) { playerControlsMetrics(compactControls).estimatedHeight.roundToPx() })
     }
-    val controlsInset = with(density) { controlsHeightPx.toDp() } * (1f - hiddenProgress)
+    // 底部留白只在舞台的布局测量阶段使用，改为延迟读取：控件收起/展开动画逐帧改变 progress 时
+    // 只使布局失效，不再连带重组本页与舞台的组合部分（与 controlsHeightPx 等既有 lambda 参数一致）。
+    val controlsInset = { with(density) { controlsHeightPx.toDp() } *
+        (1f - if (canHideControls) controls.progress else 0f) }
     val lyricsSurface = LocalPhoneLyricsSurface.current
     LaunchedEffect(lyrics, canHideControls) {
         if (!lyrics || !canHideControls) controls.show()
