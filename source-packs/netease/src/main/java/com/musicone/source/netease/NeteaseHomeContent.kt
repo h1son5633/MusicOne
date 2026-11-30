@@ -2,9 +2,10 @@ package com.musicone.source.netease
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -19,7 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
@@ -85,17 +88,59 @@ private fun Modifier.neteaseHomeEdgeLayout(edgeInset: Dp): Modifier =
 
 @Composable private fun NeteaseRecommendations(owner: NeteasePackageState) {
     BoxWithConstraints(Modifier.fillMaxWidth().neteaseHomeEdgeLayout(20.dp)) {
-        val contentWidth = maxWidth - 40.dp
         val compact = maxWidth < 600.dp
-        val width = if (compact) (contentWidth * .74f).coerceIn(226.dp, 264.dp).coerceAtMost(contentWidth)
-            else (contentWidth * .31f).coerceIn(260.dp, 300.dp).coerceAtMost(contentWidth)
-        val height = width / if (compact) .82f else .84f
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-            items(owner.recommendations, key = { it.id }) { playlist ->
-                val bitmap by rememberArtworkBitmap(playlist.artworkUrl)
-                Box(Modifier.width(width).height(height).clip(RoundedCornerShape(26.dp)).clickable { owner.openPlaylist(playlist) }) {
-                    PlaylistSyncedArtwork(bitmap, bitmap == null, playlist.artworkUrl, playlist.artworkStart, playlist.artworkEnd,
-                        playlist.artworkMark, Modifier.fillMaxSize(), 70.sp, RoundedCornerShape(26.dp), playlist.id)
+        val mainW = if (compact) maxWidth * .62f else maxWidth * .42f
+        val height = mainW / if (compact) .82f else .84f
+        val stepX = mainW * .36f
+        val pagerState = rememberPagerState(pageCount = { owner.recommendations.size })
+        val scope = rememberCoroutineScope()
+        // 三封面水平错位叠放：槽位步距 stepX 决定每张封面的左缘位置，封面本体宽 mainW，
+        // 靠下面的 layout 覆写挣脱槽位宽度约束横向溢出叠放；位置/透明度只在绘制阶段
+        // （graphicsLayer）按相对滚动位置 d 连续求值，滚动中不重组、不改尺寸。
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth().height(height),
+            contentPadding = PaddingValues(start = 20.dp),
+            pageSize = PageSize.Fixed(stepX),
+            beyondViewportPageCount = 3,
+            pageSpacing = 0.dp,
+        ) { index ->
+            val playlist = owner.recommendations.getOrNull(index) ?: return@HorizontalPager
+            val bitmap by rememberArtworkBitmap(playlist.artworkUrl)
+            Box(
+                Modifier
+                    // 层级与规格书的 -d 等价：任意滚动位置下相对顺序都只由 index 决定，
+                    // 用静态值避免滚动中为 zIndex 触发重测重排。
+                    .zIndex(-index.toFloat())
+                    .graphicsLayer {
+                        val d = index - (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        alpha = when {
+                            d < -1f -> 0f
+                            d < 0f -> 1f + d
+                            d < 1f -> 1f - .45f * d
+                            d < 2f -> .55f - .25f * (d - 1f)
+                            d < 3f -> .30f * (3f - d)
+                            else -> 0f
+                        }
+                        if (d in -1f..0f) translationX = d * ((mainW * .85f).roundToPx() - stepX.roundToPx())
+                    }
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(Constraints.fixed(mainW.roundToPx(), height.roundToPx()))
+                        layout(constraints.maxWidth, height.roundToPx()) { placeable.placeRelative(0, 0) }
+                    }
+                    .clip(RoundedCornerShape(26.dp))
+                    .clickable {
+                        if (index == pagerState.settledPage && !pagerState.isScrollInProgress) owner.openPlaylist(playlist)
+                        else scope.launch { pagerState.animateScrollToPage(index) }
+                    }
+            ) {
+                PlaylistSyncedArtwork(bitmap, bitmap == null, playlist.artworkUrl, playlist.artworkStart, playlist.artworkEnd,
+                    playlist.artworkMark, Modifier.fillMaxSize(), 70.sp, RoundedCornerShape(26.dp), playlist.id)
+                // 标题/副标题/播放按钮只属于主封面：随 |d| 增大先于封面本体淡出。
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    val d = index - (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    alpha = (1f - abs(d)).coerceIn(0f, 1f)
+                }) {
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .7f)))))
                     Column(Modifier.align(Alignment.BottomStart).padding(18.dp).padding(end = 36.dp)) {
                         Text(playlist.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -107,7 +152,8 @@ private fun Modifier.neteaseHomeEdgeLayout(edgeInset: Dp): Modifier =
                         owner.check(expected)
                         val sortId = owner.collectionSort.selected(playlist.toCollection(owner.account?.userId), owner.account?.userId)
                         owner.play(sortedNeteaseCollection(full.tracks, sortId) { it.title })
-                    } }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)) { Icon(Icons.Default.PlayArrow, "播放歌单") }
+                    } }, enabled = index == pagerState.settledPage,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)) { Icon(Icons.Default.PlayArrow, "播放歌单") }
                 }
             }
         }
