@@ -2,6 +2,11 @@ name: Build APK
 
 on:
   workflow_dispatch:
+    inputs:
+      musicone_trace:
+        description: '诊断构建：开启 MUSICONE_TRACE（播放器/歌词运动诊断日志与 Perfetto 采样依赖），普通构建保持关闭'
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -48,7 +53,8 @@ jobs:
             :app:assembleDebug \
             --no-daemon \
             "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
-            "-Pkotlin.daemon.jvmargs=-Xmx3g"
+            "-Pkotlin.daemon.jvmargs=-Xmx3g" \
+            ${{ inputs.musicone_trace && '-PmusiconeTrace=true' || '' }}
 
       - name: 上传 APK
         uses: actions/upload-artifact@v7

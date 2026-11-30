@@ -6,7 +6,9 @@ import androidx.compose.runtime.snapshots.Snapshot
 
 /** 本轮真机复现日志：不新增帧驱动、不订阅绘制状态，也不输出歌曲、账号或凭证。 */
 internal object PlayerMotionDiagnostics {
-    const val enabled = false
+    // 诊断开关与构建参数接通：-PmusiconeTrace=true 的诊断构建才输出日志；
+    // 普通构建 BuildConfig.MUSICONE_TRACE=false，全部调用点在入口直接返回，无日志开销。
+    val enabled: Boolean = BuildConfig.MUSICONE_TRACE
     private const val TAG = "MusicOneMotionDiag"
     private val samples = LinkedHashMap<String, Long>()
     private val changes = LinkedHashMap<String, String>()
