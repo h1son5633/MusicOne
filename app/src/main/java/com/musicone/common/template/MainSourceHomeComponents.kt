@@ -24,10 +24,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
@@ -47,6 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -316,6 +320,104 @@ internal fun MainSourcePlaylistCard(
             Box(contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.PlayArrow, contentDescription = "播放歌单", tint = Color(0xFF202124),
                     modifier = Modifier.size(21.dp))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MainSourceMyPlaylistsSection(
+    playlists: List<MusicPlaylist>,
+    onAddClick: () -> Unit,
+    onPlaylistClick: (MusicPlaylist) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("我的歌单", fontSize = 23.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = (-.45).sp)
+            Box(Modifier.weight(1f))
+            Surface(
+                onClick = onAddClick,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("添加自定义歌单", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        if (playlists.isEmpty()) {
+            Surface(
+                onClick = onAddClick,
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("添加你的第一个歌单", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                }
+            }
+        } else {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // 一行先完整展示最多三张，其余横向滑动查看；不足三张时平分整行。
+                val visible = minOf(playlists.size, 3)
+                val chipWidth = (maxWidth - 12.dp * (visible - 1)) / visible
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(playlists, key = MusicPlaylist::id) { playlist ->
+                        MainSourceMyPlaylistChip(playlist, chipWidth) { onPlaylistClick(playlist) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainSourceMyPlaylistChip(playlist: MusicPlaylist, width: Dp, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    val artwork by rememberArtworkBitmap(playlist.artworkUrl)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.width(width),
+    ) {
+        Row(
+            Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))) {
+                PlaylistSyncedArtwork(
+                    artwork,
+                    playlist.artworkUrl?.isNotBlank() == true && artwork == null,
+                    playlist.artworkStart,
+                    playlist.artworkEnd,
+                    playlist.artworkMark,
+                    Modifier.fillMaxSize(),
+                    20.sp,
+                    RoundedCornerShape(10.dp),
+                    Alignment.Center,
+                    sourceKey = playlist.id, imageUrl = playlist.artworkUrl,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(playlist.title, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${playlist.count} 首", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
         }
     }

@@ -29,9 +29,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +60,15 @@ internal fun MainSourceHomeScreen(
     source: MusicSource = catalog.source ?: MusicSource.LOCAL,
 ) {
     val sourceEntry = SourcePackageController.get(LocalContext.current).running(source.id)?.entry
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val musicLibraryUi = LocalMusicLibraryUi.current
+    // 首页“我的歌单”的新建入口复用“我的”页同款本地歌单编辑器，创建结果经音乐库快照自动回显。
+    val editor = remember(source) { MainSourcePlaylistEditorState(PlatformPreferences(context), scope, musicLibraryUi.store,
+        context.applicationContext, requestedSource = source) }
+    val editorBackdrop = rememberGraphicsLayer()
+    var host by remember { mutableStateOf(Rect.Zero) }
+    LockRootPageSwipe(editor.open)
     val similarViewModel: MainSourceSimilarRecommendationViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val similar by similarViewModel.state.collectAsStateWithLifecycle()
     val recentPlayViewModel: MainSourceRecentPlayViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
@@ -111,7 +125,7 @@ internal fun MainSourceHomeScreen(
         similarViewModel.configure(sessionRevision, recentPlay.snapshot.songs, source)
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { host = it.boundsInRoot() }) {
         val density = androidx.compose.ui.platform.LocalDensity.current.density
         val artworkSizes = remember(maxWidth, maxHeight, density) { mainSourceFeedArtworkSizes(maxWidth, maxHeight, density) }
         val textPreparer = rememberMainSourceFeedTextPreparer(maxWidth, maxHeight, constraints.maxWidth)
@@ -126,7 +140,7 @@ internal fun MainSourceHomeScreen(
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Fixed(mainSourceHomeColumns(maxWidth, maxHeight)),
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().playerQualityBackdropSnapshot(editorBackdrop, editor.open),
             contentPadding = PaddingValues(start = gutter, end = gutter, top = 82.dp + statusBarTop, bottom = bottomInset + 24.dp),
             verticalItemSpacing = 20.dp,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -245,13 +259,29 @@ internal fun MainSourceHomeScreen(
             mainSourceHomeItems(feed, state.currentTrack?.id, state.isPlaying, viewModel::playRecommendationTracks,
                 actions, feedViewModel::retry, feedExitProgress,
                 footerBottomInset = bottomInset, artworkSizes = artworkSizes,
-                edgeInset = if (maxWidth < 600.dp) gutter else 0.dp)
+                edgeInset = if (maxWidth < 600.dp) gutter else 0.dp,
+                myPlaylistsSection = {
+                    MainSourceMyPlaylistsSection(
+                        playlists = musicLibraryUi.snapshot.localPlaylists
+                            .filterNot { it.id == PHONE_STORAGE_PLAYLIST_ID },
+                        onAddClick = { editor.show(null, Rect.Zero, local = true) },
+                        onPlaylistClick = { playlist -> actions.onOpenRecommendation(playlist) },
+                    )
+                })
             state.playbackMessage?.let { message ->
                 item(key = "playback-message", span = StaggeredGridItemSpan.FullLine) {
                     MainSourceInlineMessage(message, Modifier.padding(horizontal = 20.dp))
                 }
             }
         }
-
+        MainSourcePlaylistEditorOverlay(
+            editor = editor,
+            host = host,
+            backdrop = editorBackdrop,
+            bottomInset = bottomInset,
+            onChanged = { _, _ -> },
+            onRestored = {},
+            onClosed = {},
+        )
     }
 }

@@ -33,6 +33,7 @@ internal fun LazyStaggeredGridScope.mainSourceHomeItems(
     footerBottomInset: Dp = 0.dp,
     artworkSizes: MainSourceFeedArtworkSizes = MainSourceFeedArtworkSizes(),
     edgeInset: Dp = 0.dp,
+    myPlaylistsSection: (@Composable () -> Unit)? = null,
 ) {
     val generation = feed.generation
     val refreshing = feed.refreshing
@@ -41,56 +42,18 @@ internal fun LazyStaggeredGridScope.mainSourceHomeItems(
             MainSourceHomeLoadingShelf()
         }
     }
-    // 批量描述列表，避免每次追加都为全部历史卡片重新创建单项区间和闭包。
-    items(
-            items = feed.cards,
-            key = { card -> "$generation:${card.key}" },
-            contentType = { card -> when (card) {
-                is MainSourceHomeCard.Playlist -> "playlist"
-                is MainSourceHomeCard.Song -> "song"
-                is MainSourceHomeCard.SongGroup -> "song-group"
-                is MainSourceHomeCard.SongShelf -> "song-shelf"
-            } },
-            // 三歌曲组是音乐流中的一个普通瀑布流卡位，不能像上方三行推荐一样占满整行。
-            span = { card -> if (card is MainSourceHomeCard.SongShelf) {
-                StaggeredGridItemSpan.FullLine
-            } else StaggeredGridItemSpan.SingleLane },
-        ) { card ->
-            androidx.compose.runtime.CompositionLocalProvider(LocalMainSourceFeedArtworkSizes provides artworkSizes) {
-            // 扩宽放在淡入淡出图层外，刷新中间帧也能绘制到首页边缘。
-            val cardModifier = if (card is MainSourceHomeCard.SongShelf) {
-                Modifier.mainSourceRecommendationEdgeLayout(edgeInset)
-            } else Modifier
-            MainSourceHomeCardMotion(refreshing, exitProgress, cardModifier) {
-                when (card) {
-                    is MainSourceHomeCard.Playlist -> MainSourcePlaylistCard(
-                        card.playlist, { actions.onOpenRecommendation(card.playlist) },
-                        { actions.onPlayRecommendation(card.playlist) }, width = 1280.dp,
-                        showSubtitle = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        compactText = true,
-                        artworkMaxSide = artworkSizes.card,
-                    )
-                    is MainSourceHomeCard.Song -> MainSourceHomeSongCard(card, card.track.id == currentTrackId,
-                        playing && card.track.id == currentTrackId, { onTrackClick(listOf(card.track), 0) })
-                    is MainSourceHomeCard.SongGroup -> MainSourceHomeSongGroup(
-                        card = card,
-                        currentTrackId = currentTrackId,
-                        playing = playing,
-                        onTrackClick = onTrackClick,
-                    )
-                    is MainSourceHomeCard.SongShelf -> MainSourceHomeSongShelf(
-                        shelf = card,
-                        currentTrackId = currentTrackId,
-                        playing = playing,
-                        onTrackClick = onTrackClick,
-                        showFavorites = card.section == MainSourceHomeSectionKind.SONG_RECOMMENDATION,
-                        edgeInset = edgeInset,
-                    )
-                }
-            }
-            }
-        }
+    // “我的歌单”整行区域插在歌单卡（今日推荐）与歌曲卡（推荐歌曲）之间：
+    // 音乐流里歌单卡始终排在歌曲卡之前，在第一张非歌单卡处把列表切成两段。
+    val split = feed.cards.indexOfFirst { it !is MainSourceHomeCard.Playlist }
+    val head = if (split < 0) feed.cards else feed.cards.take(split)
+    val tail = if (split < 0) emptyList() else feed.cards.drop(split)
+    mainSourceFeedItems(head, generation, refreshing, currentTrackId, playing, onTrackClick,
+        actions, exitProgress, artworkSizes, edgeInset)
+    if (myPlaylistsSection != null && feed.cards.isNotEmpty()) {
+        item(key = "home-my-playlists", span = StaggeredGridItemSpan.FullLine) { myPlaylistsSection() }
+    }
+    mainSourceFeedItems(tail, generation, refreshing, currentTrackId, playing, onTrackClick,
+        actions, exitProgress, artworkSizes, edgeInset)
     if (feed.message != null) {
         item(key = "music-feed-retry", span = StaggeredGridItemSpan.FullLine) {
             TextButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -100,6 +63,86 @@ internal fun LazyStaggeredGridScope.mainSourceHomeItems(
         // 底部播放器悬浮在首页之上，错误/继续加载入口必须滚动到播放器上方后仍可见、可点击。
         item(key = "music-feed-footer-safe-space", span = StaggeredGridItemSpan.FullLine) {
             Spacer(Modifier.height(footerBottomInset + 48.dp))
+        }
+    }
+}
+
+// 批量描述列表，避免每次追加都为全部历史卡片重新创建单项区间和闭包。
+private fun LazyStaggeredGridScope.mainSourceFeedItems(
+    cards: List<MainSourceHomeCard>,
+    generation: Long,
+    refreshing: Boolean,
+    currentTrackId: String?,
+    playing: Boolean,
+    onTrackClick: HomeTrackPageClick,
+    actions: PlatformHomeActions,
+    exitProgress: () -> Float,
+    artworkSizes: MainSourceFeedArtworkSizes,
+    edgeInset: Dp,
+) {
+    items(
+        items = cards,
+        key = { card -> "$generation:${card.key}" },
+        contentType = { card -> when (card) {
+            is MainSourceHomeCard.Playlist -> "playlist"
+            is MainSourceHomeCard.Song -> "song"
+            is MainSourceHomeCard.SongGroup -> "song-group"
+            is MainSourceHomeCard.SongShelf -> "song-shelf"
+        } },
+        // 三歌曲组是音乐流中的一个普通瀑布流卡位，不能像上方三行推荐一样占满整行。
+        span = { card -> if (card is MainSourceHomeCard.SongShelf) {
+            StaggeredGridItemSpan.FullLine
+        } else StaggeredGridItemSpan.SingleLane },
+    ) { card ->
+        MainSourceFeedCard(card, refreshing, currentTrackId, playing, onTrackClick, actions,
+            exitProgress, artworkSizes, edgeInset)
+    }
+}
+
+@Composable
+private fun MainSourceFeedCard(
+    card: MainSourceHomeCard,
+    refreshing: Boolean,
+    currentTrackId: String?,
+    playing: Boolean,
+    onTrackClick: HomeTrackPageClick,
+    actions: PlatformHomeActions,
+    exitProgress: () -> Float,
+    artworkSizes: MainSourceFeedArtworkSizes,
+    edgeInset: Dp,
+) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalMainSourceFeedArtworkSizes provides artworkSizes) {
+        // 扩宽放在淡入淡出图层外，刷新中间帧也能绘制到首页边缘。
+        val cardModifier = if (card is MainSourceHomeCard.SongShelf) {
+            Modifier.mainSourceRecommendationEdgeLayout(edgeInset)
+        } else Modifier
+        MainSourceHomeCardMotion(refreshing, exitProgress, cardModifier) {
+            when (card) {
+                is MainSourceHomeCard.Playlist -> MainSourcePlaylistCard(
+                    card.playlist, { actions.onOpenRecommendation(card.playlist) },
+                    { actions.onPlayRecommendation(card.playlist) }, width = 1280.dp,
+                    showSubtitle = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    compactText = true,
+                    artworkMaxSide = artworkSizes.card,
+                )
+                is MainSourceHomeCard.Song -> MainSourceHomeSongCard(card, card.track.id == currentTrackId,
+                    playing && card.track.id == currentTrackId, { onTrackClick(listOf(card.track), 0) })
+                is MainSourceHomeCard.SongGroup -> MainSourceHomeSongGroup(
+                    card = card,
+                    currentTrackId = currentTrackId,
+                    playing = playing,
+                    onTrackClick = onTrackClick,
+                )
+                is MainSourceHomeCard.SongShelf -> MainSourceHomeSongShelf(
+                    shelf = card,
+                    currentTrackId = currentTrackId,
+                    playing = playing,
+                    onTrackClick = onTrackClick,
+                    showFavorites = card.section == MainSourceHomeSectionKind.SONG_RECOMMENDATION,
+                    edgeInset = edgeInset,
+                )
+            }
         }
     }
 }
