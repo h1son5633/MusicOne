@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 
 @Composable
 fun MusicOneApp(viewModel: MusicPlaybackRuntime = viewModel<MusicOneViewModel>().playback) {
@@ -102,6 +103,14 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
     val playerAtmosphereMotion = rememberPlayerAtmosphereMotionState()
     var backdropBounds by remember { mutableStateOf(Rect.Zero) }
     var entitySceneBounds by remember { mutableStateOf(Rect.Zero) }
+    // 根页面只有首页与"我的"两页：冷启动先只组合当前页，等首屏安顿后在后台把另一页
+    // 预组合好。否则每次滑页都要在手势中途现组合整页（布局、图片解码一并砸下来），
+    // 表现为滑页卡顿；预热后两页常驻，滑页只剩动画本身。
+    var rootPagesPrewarmed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(1_200)
+        rootPagesPrewarmed = true
+    }
 
     LaunchedEffect(platformState.selectedSource) {
         viewModel.configureSource(platformState.selectedSource)
@@ -257,9 +266,10 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
                             // 分页器自身不接收拖动，空白处的左右滑动由 rootPageSwipe 接管，子组件的横向操作优先。
                             modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
                                 .rootPageSwipe(rootNavigation, rootSwipeEnabled),
-                            // 不预组合相邻页：冷启动只组合当前页，"我的"页等切过去时才组合、
-                            // 才触发它自己的数据加载与网络，避免不可见页面在启动期抢资源。
-                            beyondViewportPageCount = 0,
+                            // 冷启动瞬间不预组合相邻页，避免不可见页面在启动期抢资源；
+                            // 首屏安顿后（rootPagesPrewarmed）预组合相邻页并常驻，
+                            // 左右滑页不再现付整页组合成本。
+                            beyondViewportPageCount = if (rootPagesPrewarmed) 1 else 0,
                             userScrollEnabled = false,
                             key = { MusicOnePage.entries[it] },
                         ) { page ->
