@@ -184,6 +184,18 @@ internal class NeteaseApiClient(
         return response.parseUserPlaylists(userId)
     }
 
+    fun createPlaylist(cookie: String, name: String) {
+        if (cookie.isBlank()) throw NeteaseApiException("请先登录网易云音乐", 301)
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "歌单名称不能为空" }
+        postEapi(
+            CREATE_PLAYLIST_EAPI,
+            JSONObject().put("name", trimmed).put("privacy", 0).put("type", "NORMAL"),
+            cookie,
+            "新建歌单失败",
+        )
+    }
+
     fun setTrackLiked(cookie: String, userId: String, trackId: String, liked: Boolean) {
         if (cookie.isBlank()) throw NeteaseApiException("请先登录网易云音乐", 301)
         requireNumericId(userId, "用户")
@@ -444,6 +456,7 @@ internal class NeteaseApiClient(
         private const val PLAYBACK_LEGACY_EAPI = "https://interface.music.163.com/eapi/song/enhance/player/url"
         private const val PLAYBACK_EAPI = "https://interface3.music.163.com/eapi/song/enhance/player/url/v1"
         private const val LIKE_EAPI = "https://interface3.music.163.com/eapi/song/like"
+        private const val CREATE_PLAYLIST_EAPI = "https://music.163.com/eapi/playlist/create"
         private const val WEBLOG_EAPI = "https://clientlog.music.163.com/eapi/feedback/weblog"
         private const val LYRIC_API = "https://music.163.com/api/song/lyric"
         private const val LYRIC_EAPI = "https://interfacepc.music.163.com/eapi/song/lyric/v1"

@@ -54,6 +54,10 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
     val recommendations get() = homePlaylists.value
     val recommendedTracks get() = homeTracks.value
     val catalog get() = NeteaseCatalogState(library.value, library.loading, library.error)
+    // 首页「我的歌单」：账号自己创建的歌单（含“我喜欢的音乐”），与“我的”页共用同一份 library 数据。
+    val myPlaylists get() = library.value.filter { it.isOwned }
+    val myPlaylistsLoading get() = library.loading
+    val myPlaylistsError get() = library.error
     var selectedPlaylist by mutableStateOf<NeteasePlaylist?>(null)
     var playlistPage by mutableStateOf<NeteaseTrackPage?>(null)
     var searchQuery by mutableStateOf("")
@@ -145,6 +149,14 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
         val expected = revision.get(); val cookie = credential(); val user = account?.userId.orEmpty()
         return library.start(scope, expected, revision::get) {
             withContext(Dispatchers.IO) { api.userPlaylists(cookie, user) }
+        }
+    }
+    /** 首页“添加自定义歌单”：在网易云账号下新建歌单，成功后刷新 library 让新歌单出现在首页与“我的”页。 */
+    fun createMyPlaylist(name: String) {
+        action {
+            val cookie = credential()
+            withContext(Dispatchers.IO) { api.createPlaylist(cookie, name) }
+            refreshLibrary().join()
         }
     }
     /** 「我的」页改为手动刷新：只有尚无数据时才自动加载一次，之后进页面不再自己刷新，刷新走页面上的刷新按钮。 */
