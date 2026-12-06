@@ -135,9 +135,29 @@ internal class NeteaseApiClient(
     }
 
     fun recommendedPlaylists(cookie: String, limit: Int = 8, page: Int = 0): List<NeteasePlaylist> {
-        val response = getJson("$RECOMMENDED_API?limit=30", cookie)
-        response.requireSuccess("推荐歌单加载失败")
-        return recommendationWindow(response.parseRecommendedPlaylists(), limit.coerceIn(1, 30), page)
+        // 每日推荐歌单与 personalized 并行拉取后合并：每日优先、同 id 去重，再走同一套窗口轮换。
+        // 每日接口失败只降级为纯 personalized，不拖垮整页推荐（本函数在 IO 上下文被调用，runBlocking 安全）。
+        val (daily, personalized) = kotlinx.coroutines.runBlocking {
+            val dailyDeferred = kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                runCatchingCancellable { dailyRecommendPlaylists(cookie) }.getOrDefault(emptyList())
+            }
+            val personalizedDeferred = kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                val response = getJson("$RECOMMENDED_API?limit=30", cookie)
+                response.requireSuccess("推荐歌单加载失败")
+                response.parseRecommendedPlaylists()
+            }
+            dailyDeferred.await() to personalizedDeferred.await()
+        }
+        val merged = (daily + personalized).distinctBy { it.id }
+        return recommendationWindow(merged, limit.coerceIn(1, 30), page)
+    }
+
+    /** 每日推荐歌单（recommend/resource 的 recommend 数组，与 personalized 的 result 同形）。 */
+    fun dailyRecommendPlaylists(cookie: String): List<NeteasePlaylist> {
+        if (cookie.isBlank()) return emptyList()
+        val response = getJson(DAILY_PLAYLISTS_API, cookie)
+        response.requireSuccess("每日推荐歌单加载失败")
+        return response.parseDailyRecommendPlaylists()
     }
 
     fun recommendedTracks(cookie: String, page: Int = 0, limit: Int = 12, hasVipAccess: Boolean = false): List<NeteaseTrack> {
@@ -440,6 +460,7 @@ internal class NeteaseApiClient(
             "AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36 NeteaseMusicDesktop/3.0.18.203152"
         private const val RECOMMENDED_API = "https://music.163.com/api/personalized/playlist"
         private const val DAILY_TRACKS_API = "https://music.163.com/api/v3/discovery/recommend/songs"
+        private const val DAILY_PLAYLISTS_API = "https://music.163.com/api/v1/discovery/recommend/resource"
         private const val PUBLIC_TRACKS_API = "https://music.163.com/api/personalized/newsong"
         private const val USER_PLAYLIST_API = "https://music.163.com/api/user/playlist"
         private const val PLAYLIST_API = "https://music.163.com/api/v6/playlist/detail"

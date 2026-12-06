@@ -81,6 +81,27 @@ internal fun JSONObject.parseRecommendedPlaylists(): List<NeteasePlaylist> =
         )
     }.orEmpty()
 
+/** 每日推荐歌单：recommend/resource 返回的 recommend 数组，条目字段与 personalized 的 result 同形。 */
+internal fun JSONObject.parseDailyRecommendPlaylists(): List<NeteasePlaylist> =
+    optJSONArray("recommend")?.mapObjects { item ->
+        val id = item.optLong("id").toString()
+        val name = item.optString("name").ifBlank { "网易云歌单" }
+        val colors = artworkColors(id)
+        NeteasePlaylist(
+            id = "netease-$id",
+            source = NeteaseOrigin.NETEASE,
+            title = name,
+            subtitle = item.optString("copywriter").ifBlank { "每日推荐" },
+            description = item.optString("copywriter").ifBlank { "来自网易云音乐的每日推荐" },
+            count = item.optInt("trackCount"),
+            artworkStart = colors.first,
+            artworkEnd = colors.second,
+            artworkMark = name.take(1),
+            tracks = emptyList(),
+            artworkUrl = item.optString("picUrl").takeIf(String::isNotBlank)?.asNeteaseHttpsUrl(),
+        )
+    }.orEmpty()
+
 internal fun JSONObject.parseDailyRecommendedTracks(hasVipAccess: Boolean = false): List<NeteaseTrack> {
     val data = optJSONObject("data") ?: return emptyList()
     val privilegeById = data.optJSONArray("privileges")?.mapObjects { privilege ->
