@@ -192,7 +192,7 @@ internal fun MainSourcePlaylistSongMenuHost(
                 if (menu.closing) {
                     // 打开途中就关闭时按已播比例缩短退场（FlClash didPop 同款处理），保证回收速度一致。
                     val duration = (500 * openProgress.value).roundToInt().coerceAtLeast(1)
-                    openProgress.animateTo(0f, if (reduceMotion) snap() else tween(duration, CubicBezierEasing(.3f, 0f, .7f, 1f)))
+                    openProgress.animateTo(0f, if (reduceMotion) snap() else tween(durationMillis = duration, easing = CubicBezierEasing(.3f, 0f, .7f, 1f)))
                     menu.finishClose()
                 }
             }
@@ -312,7 +312,7 @@ internal fun MainSourcePlaylistSongMenuHost(
                         }
                         .clickable(remember { MutableInteractionSource() }, null) {}) {
                         // 父卡：子菜单展开时以自身为轴缩 5% 并压暗（FlClash 叠卡的下层）。
-                        Box(Modifier.graphicsLayer { scaleX = 1f - .05f * stackLevel; scaleY = 1f - .05f * stackLevel }) {
+                        Box(Modifier.graphicsLayer { this.scaleX = 1f - .05f * stackLevel; this.scaleY = 1f - .05f * stackLevel }) {
                             Box(
                                 Modifier.onSizeChanged { cardSize = it }
                                     .onGloballyPositioned { menu.surfaceBounds = it.boundsInRoot() }
@@ -415,7 +415,7 @@ internal fun MainSourcePlaylistSongMenuHost(
                                 .coerceIn(with(density) { minCardWidth.toPx() }, with(density) { maxCardWidth.toPx() })
                             val childRowCount = menu.targets.size +
                                 if (menu.targets.isEmpty() && !menu.busy && !menu.loadingTargets) 1 else 0
-                            val childTargetH = minOf(44.dp + 17.dp + childRowCount * 44.dp +
+                            val childTargetH = minOf(44.dp + 17.dp + 44.dp * childRowCount +
                                 if (menu.message != null) 30.dp else 0.dp, minOf(336.dp, availableHeight))
                             val childTargetHpx = with(density) { childTargetH.toPx() }
                             val childTargetXpx = cardWpx - childTargetWpx
