@@ -17,7 +17,8 @@
     "ACCOUNT",
     "PLAYLIST",
     "PLAYBACK",
-    "LYRICS"
+    "LYRICS",
+    "RADIO"
   ],
   "useCustomPages": true,
   "requiresLogin": true,
@@ -28,6 +29,8 @@
   },
   "presentation": {
     "pageColorArgb": 4293414736,
+    "radioColorArgb": 4293414736,
+    "radioLabel": "私人FM",
     "lineLeadMs": 565,
     "wordLeadMs": 0
   }

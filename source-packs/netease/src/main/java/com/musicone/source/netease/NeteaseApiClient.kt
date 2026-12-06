@@ -173,6 +173,26 @@ internal class NeteaseApiClient(
         return recommendationWindow(response.parsePublicRecommendedTracks(hasVipAccess), limit, page)
     }
 
+    /** 私人 FM 拉歌：radio/get 的 data 数组就是完整的歌曲详情数组，包一层走既有 parseSongDetails。 */
+    fun personalFmTracks(cookie: String, hasVipAccess: Boolean = false): List<NeteaseTrack> {
+        if (cookie.isBlank()) throw NeteaseApiException("请先登录网易云音乐", 301)
+        val response = getJson(FM_API, cookie)
+        response.requireSuccess("私人 FM 加载失败")
+        val data = response.optJSONArray("data") ?: return emptyList()
+        val privileges = JSONArray()
+        for (index in 0 until data.length()) data.optJSONObject(index)?.optJSONObject("privilege")?.let { privileges.put(it) }
+        val wrapped = JSONObject().put("songs", data).put("privileges", privileges)
+        return wrapped.parseSongDetails(hasVipAccess)
+    }
+
+    /** 私人 FM 垃圾桶：把歌移入 trash，官方语义同时表达「不喜欢」。 */
+    fun fmTrash(cookie: String, trackId: String) {
+        if (cookie.isBlank()) throw NeteaseApiException("请先登录网易云音乐", 301)
+        requireNumericId(trackId, "歌曲")
+        val response = getJson("$FM_TRASH_API?songId=${trackId.formEncoded()}", cookie)
+        response.requireSuccess("移入垃圾桶失败")
+    }
+
     fun likedTrackIds(cookie: String, userId: String): Set<String> {
         if (cookie.isBlank()) throw NeteaseApiException("请先登录网易云音乐", 301)
         requireNumericId(userId, "用户")
@@ -461,6 +481,8 @@ internal class NeteaseApiClient(
         private const val RECOMMENDED_API = "https://music.163.com/api/personalized/playlist"
         private const val DAILY_TRACKS_API = "https://music.163.com/api/v3/discovery/recommend/songs"
         private const val DAILY_PLAYLISTS_API = "https://music.163.com/api/v1/discovery/recommend/resource"
+        private const val FM_API = "https://music.163.com/api/v1/radio/get"
+        private const val FM_TRASH_API = "https://music.163.com/api/radio/trash/add"
         private const val PUBLIC_TRACKS_API = "https://music.163.com/api/personalized/newsong"
         private const val USER_PLAYLIST_API = "https://music.163.com/api/user/playlist"
         private const val PLAYLIST_API = "https://music.163.com/api/v6/playlist/detail"

@@ -13,10 +13,11 @@ internal val LocalNeteaseReduceMotion = staticCompositionLocalOf { false }
 class NeteaseSourceEntry : SourceEntry, SourceMembershipProvider {
     override val descriptor = SourceDescriptor(NETEASE_SOURCE_ID, "网易云音乐", SourceKind.MAIN, 10, "0.10",
         setOf(SourceCapability.HOME, SourceCapability.SEARCH, SourceCapability.ACCOUNT, SourceCapability.PLAYLIST,
-            SourceCapability.PLAYBACK, SourceCapability.LYRICS),
+            SourceCapability.PLAYBACK, SourceCapability.LYRICS, SourceCapability.RADIO),
         useCustomPages = true, requiresLogin = true,
         permissions = SourcePermissions(adjustLineOffset = true),
-        presentation = SourcePresentation(pageColorArgb = NETEASE_PAGE_COLOR, lineLeadMs = 565, wordLeadMs = 0))
+        presentation = SourcePresentation(pageColorArgb = NETEASE_PAGE_COLOR, radioColorArgb = NETEASE_PAGE_COLOR,
+            radioLabel = "私人FM", lineLeadMs = 565, wordLeadMs = 0))
     override val implementedCapabilities = descriptor.capabilities
     override val pageState: kotlinx.coroutines.flow.StateFlow<SourcePageState>? get() = if (::owner.isInitialized) owner.pageState else null
     private lateinit var owner: NeteasePackageState
@@ -24,6 +25,8 @@ class NeteaseSourceEntry : SourceEntry, SourceMembershipProvider {
     override val membershipDetector: SourceMembershipDetector = membershipService
     private val authenticationService = NeteaseSourceAuthentication { owner }
     private val services = NeteaseSourceServices { owner }
+    private val radioService = NeteaseSourceRadio { owner }
+    override val radio: SourceRadio = radioService
     private val visualService = NeteaseSourceVisuals { owner }
     override val visuals: SourceVisuals = visualService
     private val loginPage = NeteaseAuthenticationPage({ owner }, authenticationService)

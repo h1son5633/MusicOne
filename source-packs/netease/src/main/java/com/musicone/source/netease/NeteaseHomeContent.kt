@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +47,20 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             else if (owner.recommendations.isEmpty()) Text(owner.homePlaylists.error ?: "暂时无法加载推荐歌单")
             else NeteaseRecommendations(owner)
         } }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Surface(onClick = { owner.openPersonalFm() }, shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Radio, null, Modifier.size(20.dp), tint = NeteaseMusicThemeColor)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("私人FM", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("按你的口味无限续播", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Default.PlayArrow, "打开私人FM", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) { NeteaseMyPlaylistsSection(owner, onAddClick = { shelfPickerOpen = true }) }
         item(span = { GridItemSpan(maxLineSpan) }) { NeteaseSectionHeading("推荐歌曲", if (owner.homeTracks.loading) "正在更新" else "今天可以听这些",
             onRefresh = { owner.refreshHome(true) }, enabled = !owner.homePlaylists.loading && !owner.homeTracks.loading) }

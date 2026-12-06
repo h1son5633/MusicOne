@@ -277,6 +277,14 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
         } finally { loading = false }
     }
     fun play(tracks: List<NeteaseTrack>, index: Int = 0) { check(); environment.host.playDetailed(tracks.map { it.toDetails(account?.userId) }, index) }
+    /** 私人 FM 入口：交给宿主的电台页（SourceRadioQueue 驱动包内 NeteaseSourceRadio）。 */
+    fun openPersonalFm() {
+        try {
+            val ui = environment.host.ui ?: error("宿主没有提供电台入口")
+            ui.openDestination("source-radio", mapOf("sourceId" to NETEASE_SOURCE_ID))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (error: Exception) { environment.host.reportError(error.message ?: "私人 FM 打开失败") }
+    }
     override fun close() { if (!closed) { closed = true; loginGeneration.incrementAndGet(); revision.incrementAndGet(); job.cancel(); registration.close() } }
 }
 
