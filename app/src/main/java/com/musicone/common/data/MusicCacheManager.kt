@@ -51,6 +51,16 @@ internal class MusicCacheManager private constructor(private val context: Contex
     private val previews = CachePlaylistPreviews(directory, offline, mutable, { owners }) { previewRevision.update { it + 1 } }
     @Volatile private var writer: CacheWriter? = null
     private val settingsDraft = CacheSettingsDraft()
+    // 任务式下载：持久队列 + 并发处理器。任务落盘后进程重启可恢复（见 DownloadTaskQueue）。
+    private val taskStore = DownloadTaskStore(context)
+    private val taskLock = Any()
+    private val downloadTasks = mutableListOf<DownloadTaskRecord>()
+    private val workerJobs = mutableSetOf<Job>()
+    private val activeWriters = java.util.concurrent.ConcurrentHashMap<String, CacheWriter>()
+    @Volatile private var queuePaused = false
+    private val activeWorkerCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val drainFailed = java.util.concurrent.atomic.AtomicInteger(0)
+    private val drainCompleted = java.util.concurrent.atomic.AtomicInteger(0)
 
     @Synchronized fun stageCapacity(independent: Boolean, capacity: CacheCapacity) {
         val next = settingsDraft.select(disk.limits.value, independent, capacity)
@@ -90,6 +100,18 @@ internal class MusicCacheManager private constructor(private val context: Contex
     }
 
     init {
+        // 恢复持久下载队列：上次进程留下的未完成任务重置为 QUEUED，等 configure 给出账号后由处理器续传。
+        synchronized(taskLock) {
+            downloadTasks += taskStore.load()
+            var changed = false
+            downloadTasks.forEach { record ->
+                if (record.state == DownloadTaskState.DOWNLOADING || record.state == DownloadTaskState.VERIFYING) {
+                    record.state = DownloadTaskState.QUEUED
+                    changed = true
+                }
+            }
+            if (changed) taskStore.save(downloadTasks)
+        }
         scope.launch { previewRevision.debounce(250).collect {
             if (it > 0) { directory.save(mutable.value.playlists); refreshStatuses() }
         } }
@@ -103,12 +125,13 @@ internal class MusicCacheManager private constructor(private val context: Contex
     suspend fun configure(source: MusicSource, incoming: List<MusicPlaylist>) = withContext(Dispatchers.IO) {
         val nextOwners = directory.signature()
         ensureActive()
-        if (configured && nextOwners == owners && supplied == incoming) return@withContext
+        if (configured && nextOwners == owners && supplied == incoming) { pumpQueue(); return@withContext }
         val accountChanged = owners != nextOwners
         if (accountChanged) cancel()
         configured = true
         supplied = incoming
         owners = nextOwners
+        pumpQueue()
         loadJob?.cancel()
         previews.clear()
         loadJob = scope.launch {
@@ -183,82 +206,234 @@ internal class MusicCacheManager private constructor(private val context: Contex
     }
 
     fun cache(playlist: MusicPlaylist) {
-        if (batch?.isCompleted == false) return
+        queuePaused = false
         val requestedOwners = owners
         mutable.update { it.copy(busyPlaylist = cachePlaylistKey(playlist), message = null) }
         batch = scope.launch {
-            operationMutex.withLock {
-                try {
-                    if (!offline.hasNetwork()) throw PlatformApiException("请联网后缓存歌曲")
-                    val detail = if (playlist.tracks.size < playlist.count || playlist.tracks.isEmpty()) directory.load(playlist) else playlist
-                    ensureActive()
-                    check(directory.signature() == requestedOwners) { "账号已变化，缓存任务已停止" }
-                    updatePlaylist(detail)
-                    val resolver = PlatformPlaybackResolver(context, requestOrigin = PlaybackRequestOrigin.BATCH_CACHE)
-                    var failed = 0
-                    for (track in detail.tracks.distinctBy { it.cacheIdentity() }) {
-                        ensureActive()
-                        check(directory.signature() == requestedOwners) { "账号已变化，缓存任务已停止" }
-                        mutable.update { it.copy(busyTrack = track.title) }
-                        try {
-                            if (track.source == MusicSource.LOCAL) { setStatus(track, "本地文件 · 无需缓存"); continue }
-                            if (offline.keys(track).any(offline::complete)) { setStatus(track, offline.status(track)); continue }
-                            disk.blockReason(track)?.let { throw CacheQuotaException(it) }
-                            setStatus(track, "等待缓存")
-                            val preferred = PlaybackQualityPreferences(context).read(track.source)
-                            val resolved = resolver.resolvePreferred(track, preferred)
-                            if (resolved.source.trial) throw PlatformApiException("只有试听音源")
-                            ensureActive()
-                            check(directory.signature() == requestedOwners) { "账号已变化，缓存任务已停止" }
-                            val key = playbackCacheKey(context, resolved.track)
-                            val url = cacheDownloadUrl(resolved.source)
-                            val upstream = DefaultDataSource.Factory(context, DefaultHttpDataSource.Factory()
-                                .setDefaultRequestProperties(mapOf("User-Agent" to PlatformHttp.DEFAULT_USER_AGENT))
-                                .setConnectTimeoutMs(8_000).setReadTimeoutMs(8_000))
-                            val dataSource = disk.streamingFactory(upstream, strict = true).createDataSource()
-                            val downloadSpec = cacheDownloadSpec(resolved.source, upstream, disk.audio, key) { write ->
-                                ensureActive()
-                                check(directory.signature() == requestedOwners) { "账号已变化，缓存任务已停止" }
-                                write()
-                            }
-                            val currentWriter = CacheWriter(dataSource, downloadSpec, null) { length, bytes, _ ->
-                                ensureActive()
-                                setStatus(track, if (length > 0) "正在缓存 ${(bytes * 100 / length).coerceIn(0, 100)}%" else "正在缓存")
-                            }
-                            writer = currentWriter
-                            try { currentWriter.cache() } finally { writer = null }
-                            ensureActive()
-                            if (resolved.source.verificationPending) {
-                                val duration = cachedAudioDuration(disk.audio, key, url)
-                                val full = duration != null && mediaDurationMatches(duration, track.durationMs)
-                                offline.verify(key, full)
-                                if (!full) { offline.remove(track); throw PlatformApiException("该音源不是完整歌曲") }
-                            }
-                            if (!offline.complete(key)) throw PlatformApiException("音频未完整缓存，请重试")
-                            disk.audioChanged()
-                            setStatus(track, offline.status(track))
-                            // 预热的是音源歌词缓存，AI 歌词层不参与。
-                            try { resolver.sourceLyrics(resolved.track) }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { /* 歌词失败不影响已完成的音频。 */ }
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (quota: CacheQuotaException) { setStatus(track, quota.message.orEmpty()); throw quota }
-                        catch (error: Exception) { if (error.stopsSourcePlaybackFallback()) throw error; failed++; setStatus(track, "缓存失败 · ${error.asUserMessage()}") }
-                    }
-                    mutable.update { it.copy(message = if (failed == 0) "本次缓存处理完成" else "$failed 首缓存失败，可重试") }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { mutable.update { it.copy(message = error.asUserMessage()) } }
-                finally {
-                    mutable.update { it.copy(busyPlaylist = null, busyTrack = null) }
-                    refreshStatuses()
+            try {
+                if (!offline.hasNetwork()) throw PlatformApiException("请联网后缓存歌曲")
+                val detail = if (playlist.tracks.size < playlist.count || playlist.tracks.isEmpty()) directory.load(playlist) else playlist
+                ensureActive()
+                check(directory.signature() == requestedOwners) { "账号已变化，缓存任务已停止" }
+                updatePlaylist(detail)
+                enqueueDownloadTasks(detail, requestedOwners)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { mutable.update { it.copy(message = error.asUserMessage()) } }
+            finally { updateBusyFromTasks() }
+        }
+    }
+
+    /** 入队即落盘：本地文件与已完整缓存的直接给状态，其余建/重置一条 QUEUED 任务并启动处理器。 */
+    private fun enqueueDownloadTasks(detail: MusicPlaylist, requestedOwners: List<Pair<String, String>>) {
+        val signature = ownersSignatureText(requestedOwners)
+        val playlistKey = cachePlaylistKey(detail)
+        synchronized(taskLock) {
+            for (track in detail.tracks.distinctBy { it.cacheIdentity() }) {
+                if (track.source == MusicSource.LOCAL) { setStatus(track, "本地文件 · 无需缓存"); continue }
+                if (offline.keys(track).any(offline::complete)) { setStatus(track, offline.status(track)); continue }
+                val id = track.cacheIdentity()
+                val existing = downloadTasks.firstOrNull { it.id == id }
+                if (existing == null) {
+                    downloadTasks += DownloadTaskRecord(id, playlistKey, track, signature)
+                } else if (existing.state == DownloadTaskState.FAILED) {
+                    existing.state = DownloadTaskState.QUEUED
+                    existing.error = null
+                }
+                setStatus(track, "等待缓存")
+            }
+            taskStore.save(downloadTasks)
+        }
+        pumpQueue()
+    }
+
+    private fun ownersSignatureText(values: List<Pair<String, String>> = directory.signature()): String =
+        values.joinToString("|") { (source, account) -> "$source=$account" }
+
+    private fun downloadPermits(): Int = if (isMeteredNetwork()) 1 else 2
+
+    private fun isMeteredNetwork(): Boolean = runCatching {
+        val manager = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        manager?.isActiveNetworkMetered == true
+    }.getOrDefault(false)
+
+    /** 处理器：按网络类型限并发（计量网络 1 条、其余 2 条），从持久队列取 QUEUED 任务逐个执行。 */
+    private fun pumpQueue() {
+        synchronized(taskLock) {
+            if (queuePaused) return
+            val signature = ownersSignatureText()
+            // 账号已变化时旧账号的任务直接丢弃，不串号续传；签名未知（空）时先不处理恢复任务。
+            if (signature.isNotBlank()) {
+                val stale = downloadTasks.filter {
+                    it.state == DownloadTaskState.QUEUED && it.ownersSignature != signature
+                }
+                if (stale.isNotEmpty()) {
+                    downloadTasks.removeAll(stale)
+                    taskStore.save(downloadTasks)
                 }
             }
+            while (activeWorkerCount.get() < downloadPermits()) {
+                val record = downloadTasks.firstOrNull {
+                    it.state == DownloadTaskState.QUEUED && (signature.isBlank() || it.ownersSignature == signature)
+                } ?: break
+                record.state = DownloadTaskState.DOWNLOADING
+                taskStore.save(downloadTasks)
+                activeWorkerCount.incrementAndGet()
+                val job = scope.launch {
+                    try { processDownloadTask(record) }
+                    finally {
+                        activeWorkerCount.decrementAndGet()
+                        afterDownloadTask()
+                    }
+                }
+                workerJobs += job
+            }
+        }
+        updateBusyFromTasks()
+    }
+
+    private suspend fun processDownloadTask(record: DownloadTaskRecord) {
+        val track = record.track
+        val requestedOwners = owners
+        val taskJob = currentCoroutineContext()[Job]
+        mutable.update { it.copy(busyTrack = track.title) }
+        try {
+            disk.blockReason(track)?.let { throw CacheQuotaException(it) }
+            val resolver = PlatformPlaybackResolver(context, requestOrigin = PlaybackRequestOrigin.BATCH_CACHE)
+            val preferred = PlaybackQualityPreferences(context).read(track.source)
+            val resolved = resolver.resolvePreferred(track, preferred)
+            if (resolved.source.trial) throw PlatformApiException("只有试听音源")
+            ensureActive()
+            check(directory.signature() == requestedOwners) { "账号已变化，缓存任务已停止" }
+            val key = playbackCacheKey(context, resolved.track)
+            val url = cacheDownloadUrl(resolved.source)
+            val upstream = DefaultDataSource.Factory(context, DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(mapOf("User-Agent" to PlatformHttp.DEFAULT_USER_AGENT))
+                .setConnectTimeoutMs(8_000).setReadTimeoutMs(8_000))
+            val dataSource = disk.streamingFactory(upstream, strict = true).createDataSource()
+            val downloadSpec = cacheDownloadSpec(resolved.source, upstream, disk.audio, key) { write ->
+                taskJob?.ensureActive()
+                check(directory.signature() == requestedOwners) { "账号已变化，缓存任务已停止" }
+                write()
+            }
+            val currentWriter = CacheWriter(dataSource, downloadSpec, null) { length, bytes, _ ->
+                taskJob?.ensureActive()
+                setStatus(track, if (length > 0) "正在缓存 ${(bytes * 100 / length).coerceIn(0, 100)}%" else "正在缓存")
+            }
+            writer = currentWriter
+            activeWriters[record.id] = currentWriter
+            try { currentWriter.cache() } finally {
+                activeWriters.remove(record.id)
+                if (writer === currentWriter) writer = null
+            }
+            ensureActive()
+            if (resolved.source.verificationPending) {
+                val duration = cachedAudioDuration(disk.audio, key, url)
+                val full = duration != null && mediaDurationMatches(duration, track.durationMs)
+                offline.verify(key, full)
+                if (!full) { offline.remove(track); throw PlatformApiException("该音源不是完整歌曲") }
+            }
+            if (!offline.complete(key)) throw PlatformApiException("音频未完整缓存，请重试")
+            // 完整性校验：MD5 + 全帧扫描 + 时长比对，不过就删缓存并标失败（断点续传只保证字节齐，不保证内容对）。
+            synchronized(taskLock) { record.state = DownloadTaskState.VERIFYING; taskStore.save(downloadTasks) }
+            val integrity = verifyCachedAudioIntegrity(disk.audio, key, url, track.durationMs)
+            if (integrity == null) {
+                offline.remove(track)
+                throw PlatformApiException("完整性校验未通过")
+            }
+            disk.audioChanged()
+            synchronized(taskLock) {
+                record.md5 = integrity.md5Hex
+                record.state = DownloadTaskState.DONE
+                record.error = null
+                taskStore.save(downloadTasks)
+            }
+            drainCompleted.incrementAndGet()
+            setStatus(track, offline.status(track))
+            // 预热的是音源歌词缓存，AI 歌词层不参与。
+            try { resolver.sourceLyrics(resolved.track) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* 歌词失败不影响已完成的音频。 */ }
+        } catch (cancelled: CancellationException) {
+            synchronized(taskLock) {
+                if (record.state != DownloadTaskState.DONE) record.state = DownloadTaskState.QUEUED
+                taskStore.save(downloadTasks)
+            }
+            throw cancelled
+        } catch (quota: CacheQuotaException) {
+            // 配额类失败暂停整个队列，避免把剩余任务逐个撞墙；用户处理后再次点缓存会恢复。
+            queuePaused = true
+            markTaskFailed(record, quota.message ?: "缓存空间不足")
+            setStatus(track, quota.message.orEmpty())
+        } catch (error: Exception) {
+            if (error.stopsSourcePlaybackFallback()) queuePaused = true
+            markTaskFailed(record, error.asUserMessage())
+            setStatus(track, "缓存失败 · ${error.asUserMessage()}")
+        }
+    }
+
+    private fun markTaskFailed(record: DownloadTaskRecord, message: String) {
+        synchronized(taskLock) {
+            record.state = DownloadTaskState.FAILED
+            record.error = message
+            taskStore.save(downloadTasks)
+        }
+        drainFailed.incrementAndGet()
+    }
+
+    /** 一条任务收尾后：刷新忙碌态；队列排空时给汇总消息并复位计数，否则继续泵。 */
+    private fun afterDownloadTask() {
+        synchronized(taskLock) { workerJobs.removeAll { it.isCompleted } }
+        val drained = synchronized(taskLock) {
+            downloadTasks.none {
+                it.state == DownloadTaskState.QUEUED || it.state == DownloadTaskState.DOWNLOADING ||
+                    it.state == DownloadTaskState.VERIFYING
+            }
+        }
+        if (drained) {
+            val failed = drainFailed.getAndSet(0)
+            val completed = drainCompleted.getAndSet(0)
+            if (failed > 0) mutable.update { it.copy(message = "$failed 首缓存失败，可重试") }
+            else if (completed > 0) mutable.update { it.copy(message = "本次缓存处理完成") }
+            updateBusyFromTasks()
+            refreshStatuses()
+        } else {
+            pumpQueue()
+        }
+    }
+
+    private fun updateBusyFromTasks() {
+        val active = synchronized(taskLock) {
+            downloadTasks.filter {
+                it.state == DownloadTaskState.QUEUED || it.state == DownloadTaskState.DOWNLOADING ||
+                    it.state == DownloadTaskState.VERIFYING
+            }
+        }
+        mutable.update { state ->
+            state.copy(
+                busyPlaylist = active.firstOrNull()?.playlistKey ?: state.busyPlaylist?.takeIf { batch?.isActive == true },
+                busyTrack = active.lastOrNull { it.state == DownloadTaskState.DOWNLOADING }?.track?.title
+                    ?: state.busyTrack?.takeIf { active.isNotEmpty() },
+            )
         }
     }
 
     fun cacheTrack(track: MusicTrack) = cache(singleTrackPlaylist(track))
     fun removeTrack(track: MusicTrack) = remove(singleTrackPlaylist(track))
-    fun cancel() { writer?.cancel(); batch?.cancel() }
+    fun cancel() {
+        writer?.cancel()
+        activeWriters.values.forEach { runCatching { it.cancel() } }
+        batch?.cancel()
+        synchronized(taskLock) {
+            workerJobs.forEach { it.cancel() }
+            // 取消不删任务：正在下的回 QUEUED，下次 pump/重启后凭 SimpleCache 跨度断点续传。
+            downloadTasks.forEach { record ->
+                if (record.state == DownloadTaskState.DOWNLOADING || record.state == DownloadTaskState.VERIFYING) {
+                    record.state = DownloadTaskState.QUEUED
+                }
+            }
+            taskStore.save(downloadTasks)
+        }
+    }
     private fun singleTrackPlaylist(track: MusicTrack) = MusicPlaylist("cache-track:${track.id}", track.source,
         track.title, "", "", 1, track.artworkStart, track.artworkEnd, track.artworkMark, listOf(track), track.artworkUrl)
 
@@ -269,6 +444,11 @@ internal class MusicCacheManager private constructor(private val context: Contex
     fun removeTracks(tracks: List<MusicTrack>) {
         val oldBatch = batch
         cancel()
+        // 任务记录随缓存一起删，避免已移除的歌又被队列恢复下载。
+        synchronized(taskLock) {
+            val ids = tracks.mapTo(hashSetOf()) { it.cacheIdentity() }
+            if (downloadTasks.removeAll { it.id in ids }) taskStore.save(downloadTasks)
+        }
         scope.launch {
             oldBatch?.join()
             operationMutex.withLock {
