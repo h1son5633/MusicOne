@@ -102,6 +102,12 @@ internal fun SettingsReveal(visible: Boolean, content: @Composable () -> Unit) {
     }
 }
 
+/** 设置项展开／收起的统一过渡，列表项增删等同类场景复用。 */
+internal val SettingsRevealEnter =
+    expandVertically(musicMotion(300)) + fadeIn(musicMotion(240)) + slideInVertically(musicMotion(300)) { -it / 5 }
+internal val SettingsRevealExit =
+    shrinkVertically(musicMotion(260)) + fadeOut(musicMotion(180)) + slideOutVertically(musicMotion(260)) { -it / 5 }
+
 @Composable
 private fun DisplaySetting(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) =
     SettingsSwitchRow(title, subtitle, checked, onChange)
