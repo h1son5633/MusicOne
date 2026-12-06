@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.*
 import com.musicone.source.sdk.*
 import java.util.concurrent.atomic.AtomicLong
+import org.json.JSONArray
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,6 +92,46 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
     val myPlaylists get() = library.value.filter { it.isOwned }
     val myPlaylistsLoading get() = library.loading
     val myPlaylistsError get() = library.error
+    // 首页「我的歌单」精选货架（纠正 round4.5）：不再自动罗列全部自有歌单，
+    // 只显示用户从选择器里手动挑选上架的；id 列表按账号存 prefs，长按移除只动这份列表，绝不删网易云端歌单。
+    private val shelfPreferences = environment.context.getSharedPreferences("netease_home_shelf", Context.MODE_PRIVATE)
+    private var shelfRevision by mutableLongStateOf(0L)
+    private fun shelfIds(): List<String> {
+        val userId = account?.userId.orEmpty()
+        if (userId.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(shelfPreferences.getString("ids_$userId", "[]"))
+            (0 until array.length()).map { array.optString(it) }.filter(String::isNotBlank)
+        }.getOrDefault(emptyList())
+    }
+    private fun saveShelfIds(ids: List<String>) {
+        val userId = account?.userId.orEmpty()
+        if (userId.isBlank()) return
+        shelfPreferences.edit().putString("ids_$userId", JSONArray(ids).toString()).apply()
+        shelfRevision++
+    }
+    val homeShelfPlaylists: List<NeteasePlaylist>
+        get() {
+            val observed = shelfRevision // 读一次让增删触发重组
+            if (observed < 0) return emptyList()
+            val byId = library.value.associateBy { it.id }
+            return shelfIds().mapNotNull { byId[it] }
+        }
+    fun isOnHomeShelf(playlist: NeteasePlaylist): Boolean = playlist.id in shelfIds()
+    fun toggleHomeShelf(playlist: NeteasePlaylist) {
+        val ids = shelfIds()
+        if (playlist.id in ids) {
+            saveShelfIds(ids - playlist.id)
+            message = "已从首页移除「${playlist.title}」"
+        } else {
+            saveShelfIds(ids + playlist.id)
+            message = "已把「${playlist.title}」加入首页"
+        }
+    }
+    fun removeFromHomeShelf(playlist: NeteasePlaylist) {
+        saveShelfIds(shelfIds() - playlist.id)
+        message = "已从首页移除「${playlist.title}」（网易云歌单本身未删除）"
+    }
     var selectedPlaylist by mutableStateOf<NeteasePlaylist?>(null)
     var playlistPage by mutableStateOf<NeteaseTrackPage?>(null)
     var searchQuery by mutableStateOf("")
