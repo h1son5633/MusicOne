@@ -302,7 +302,7 @@ internal class MusicCacheManager private constructor(private val context: Contex
             val preferred = PlaybackQualityPreferences(context).read(track.source)
             val resolved = resolver.resolvePreferred(track, preferred)
             if (resolved.source.trial) throw PlatformApiException("只有试听音源")
-            ensureActive()
+            currentCoroutineContext().ensureActive()
             check(directory.signature() == requestedOwners) { "账号已变化，缓存任务已停止" }
             val key = playbackCacheKey(context, resolved.track)
             val url = cacheDownloadUrl(resolved.source)
@@ -325,7 +325,7 @@ internal class MusicCacheManager private constructor(private val context: Contex
                 activeWriters.remove(record.id)
                 if (writer === currentWriter) writer = null
             }
-            ensureActive()
+            currentCoroutineContext().ensureActive()
             if (resolved.source.verificationPending) {
                 val duration = cachedAudioDuration(disk.audio, key, url)
                 val full = duration != null && mediaDurationMatches(duration, track.durationMs)

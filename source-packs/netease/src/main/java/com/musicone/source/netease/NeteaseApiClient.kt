@@ -1,5 +1,9 @@
 package com.musicone.source.netease
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -137,16 +141,18 @@ internal class NeteaseApiClient(
     fun recommendedPlaylists(cookie: String, limit: Int = 8, page: Int = 0): List<NeteasePlaylist> {
         // 每日推荐歌单与 personalized 并行拉取后合并：每日优先、同 id 去重，再走同一套窗口轮换。
         // 每日接口失败只降级为纯 personalized，不拖垮整页推荐（本函数在 IO 上下文被调用，runBlocking 安全）。
-        val (daily, personalized) = kotlinx.coroutines.runBlocking {
-            val dailyDeferred = kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
-                runCatchingCancellable { dailyRecommendPlaylists(cookie) }.getOrDefault(emptyList())
+        val (daily, personalized) = runBlocking {
+            coroutineScope {
+                val dailyDeferred = async(Dispatchers.IO) {
+                    runCatchingCancellable { dailyRecommendPlaylists(cookie) }.getOrDefault(emptyList())
+                }
+                val personalizedDeferred = async(Dispatchers.IO) {
+                    val response = getJson("$RECOMMENDED_API?limit=30", cookie)
+                    response.requireSuccess("推荐歌单加载失败")
+                    response.parseRecommendedPlaylists()
+                }
+                dailyDeferred.await() to personalizedDeferred.await()
             }
-            val personalizedDeferred = kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
-                val response = getJson("$RECOMMENDED_API?limit=30", cookie)
-                response.requireSuccess("推荐歌单加载失败")
-                response.parseRecommendedPlaylists()
-            }
-            dailyDeferred.await() to personalizedDeferred.await()
         }
         val merged = (daily + personalized).distinctBy { it.id }
         return recommendationWindow(merged, limit.coerceIn(1, 30), page)
