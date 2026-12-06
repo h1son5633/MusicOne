@@ -30,6 +30,7 @@ private val MusicOneColors = lightColorScheme(
 @Composable
 fun MusicOneTheme(content: @Composable () -> Unit) {
     ExperiencePreferences.initialize(androidx.compose.ui.platform.LocalContext.current)
+    BundledFontFiles.initialize(androidx.compose.ui.platform.LocalContext.current)
     val dark = useDarkTheme(ExperiencePreferences.options.alwaysDark, androidx.compose.foundation.isSystemInDarkTheme())
     CompositionLocalProvider(
         LocalIndication provides NoRippleIndication,

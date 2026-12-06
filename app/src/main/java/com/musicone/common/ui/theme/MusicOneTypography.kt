@@ -5,7 +5,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -16,30 +15,30 @@ internal enum class MusicOneScript { SC, TC, JA, KO, LATIN }
 
 internal object MusicOneUiFontFamilies {
     val sc = FontFamily(
-        Font(R.font.sarasa_ui_sc_regular, FontWeight.Normal),
-        Font(R.font.sarasa_ui_sc_semibold, FontWeight.Medium),
-        Font(R.font.sarasa_ui_sc_semibold, FontWeight.SemiBold),
-        Font(R.font.sarasa_ui_sc_bold, FontWeight.Bold),
+        BundledFontFiles.font(R.font.sarasa_ui_sc_regular, FontWeight.Normal),
+        BundledFontFiles.font(R.font.sarasa_ui_sc_semibold, FontWeight.Medium),
+        BundledFontFiles.font(R.font.sarasa_ui_sc_semibold, FontWeight.SemiBold),
+        BundledFontFiles.font(R.font.sarasa_ui_sc_bold, FontWeight.Bold),
     )
-    val tc = FontFamily(Font(R.font.sarasa_ui_tc_regular, FontWeight.Normal))
-    val ja = FontFamily(Font(R.font.sarasa_ui_j_regular, FontWeight.Normal))
-    val ko = FontFamily(Font(R.font.sarasa_ui_k_regular, FontWeight.Normal))
+    val tc = FontFamily(BundledFontFiles.font(R.font.sarasa_ui_tc_regular, FontWeight.Normal))
+    val ja = FontFamily(BundledFontFiles.font(R.font.sarasa_ui_j_regular, FontWeight.Normal))
+    val ko = FontFamily(BundledFontFiles.font(R.font.sarasa_ui_k_regular, FontWeight.Normal))
 }
 
 internal object MusicOneDisplayFontFamilies {
     val sc = FontFamily(
-        Font(R.font.source_han_serif_sc_regular, FontWeight.Normal),
-        Font(R.font.source_han_serif_sc_medium, FontWeight.Medium),
-        Font(R.font.source_han_serif_sc_semibold, FontWeight.SemiBold),
+        BundledFontFiles.font(R.font.source_han_serif_sc_regular, FontWeight.Normal),
+        BundledFontFiles.font(R.font.source_han_serif_sc_medium, FontWeight.Medium),
+        BundledFontFiles.font(R.font.source_han_serif_sc_semibold, FontWeight.SemiBold),
     )
-    val tc = FontFamily(Font(R.font.source_han_serif_tc_regular, FontWeight.Normal))
-    val ja = FontFamily(Font(R.font.source_han_serif_j_regular, FontWeight.Normal))
-    val ko = FontFamily(Font(R.font.source_han_serif_k_regular, FontWeight.Normal))
+    val tc = FontFamily(BundledFontFiles.font(R.font.source_han_serif_tc_regular, FontWeight.Normal))
+    val ja = FontFamily(BundledFontFiles.font(R.font.source_han_serif_j_regular, FontWeight.Normal))
+    val ko = FontFamily(BundledFontFiles.font(R.font.source_han_serif_k_regular, FontWeight.Normal))
     val latin = FontFamily(
-        Font(R.font.source_serif_4_regular, FontWeight.Normal),
-        Font(R.font.source_serif_4_semibold, FontWeight.SemiBold),
+        BundledFontFiles.font(R.font.source_serif_4_regular, FontWeight.Normal),
+        BundledFontFiles.font(R.font.source_serif_4_semibold, FontWeight.SemiBold),
     )
-    val displayLatin = FontFamily(Font(R.font.source_serif_4_display_regular, FontWeight.Normal))
+    val displayLatin = FontFamily(BundledFontFiles.font(R.font.source_serif_4_display_regular, FontWeight.Normal))
 }
 
 internal object MusicOneTextStyles {

@@ -35,10 +35,8 @@ internal class MainSourceSearchViewModel(application: Application) : AndroidView
     val source get() = repository.source
     val tabs get() = repository.tabs
     private val preferences get() = getApplication<Application>().getSharedPreferences("${repository.source.name.lowercase()}_search", 0)
-    private val _state = MutableStateFlow(MainSourceSearchState(history = runCatching {
-        val values = JSONArray(preferences.getString("history", "[]"))
-        (0 until values.length()).map { values.getString(it) }.filter { it.isNotBlank() }.distinct().take(16)
-    }.getOrDefault(emptyList())))
+    // 冷启动不为搜索付 IO：历史不在创建时读盘，configure()（音源页组合时触发、搜索打开前必达）会读入同一份历史。
+    private val _state = MutableStateFlow(MainSourceSearchState())
     val state = _state.asStateFlow()
     private var suggestionJob: Job? = null
     private var hotJob: Job? = null

@@ -57,7 +57,7 @@ internal class DesktopLyricTypefaces private constructor(private val faces: Map<
         private suspend fun load(context: Context, ids: Map<MusicOneScript, Int>): DesktopLyricTypefaces = withContext(Dispatchers.IO) {
             try {
                 DesktopLyricTypefaces(ids.mapValues { (script, id) ->
-                    val face = context.resources.getFont(id)
+                    val face = BundledFontFiles.typeface(context, id)
                     // 简体和西文文件本身就是 SemiBold，不再合成。
                     if (script == MusicOneScript.SC || script == MusicOneScript.LATIN) face
                     else Typeface.create(face, DESKTOP_FONT_WEIGHT, false)

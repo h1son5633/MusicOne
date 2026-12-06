@@ -59,7 +59,7 @@ private fun HomeLaunchStaticMark(covering: Boolean) {
     val progress by animateFloatAsState(
         targetValue = if (covering) 0f else 1f,
         animationSpec = tween(
-            durationMillis = if (reduceMotion) 0 else 330,
+            durationMillis = if (reduceMotion) 0 else 150,
             easing = CubicBezierEasing(.2f, 0f, 0f, 1f),
         ),
         finishedListener = { if (!covering) shown = false },

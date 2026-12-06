@@ -62,6 +62,8 @@ class MainActivity : ComponentActivity() {
                 MusicOneTheme { com.musicone.sourceintegration.SourceBootstrap { MusicOneApp() } }
             }
         }
+        // 首帧后再预热首屏字体（后台最低优先级解压），冷启动阶段不抢资源。
+        window.decorView.post { BundledFontFiles.prewarm(this) }
     }
 
     override fun onResume() {
