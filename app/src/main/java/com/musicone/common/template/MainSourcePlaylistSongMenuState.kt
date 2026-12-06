@@ -29,6 +29,11 @@ internal class MainSourcePlaylistSongMenuState(
         private set
     var expanded by mutableStateOf(false)
         private set
+    // FlClash 式退场：dismiss 只发起关闭，expanded 在 500ms 缩回动画结束后才由宿主 finishClose 落下，
+    // 选中动作也等动画结束才执行（见 dismissAfter）。closing 期间 expanded 保持 true。
+    var closing by mutableStateOf(false)
+        internal set
+    private var afterClose: (() -> Unit)? = null
     // 包含退场，触摸与方向锁不能在 expanded 变为 false 时提前释放。
     var visible by mutableStateOf(false)
     var choosing by mutableStateOf(false)
@@ -57,6 +62,7 @@ internal class MainSourcePlaylistSongMenuState(
     /** 长按收藏直达选择页，不先请求歌手资料，也不闪现一级菜单。 */
     fun openAddition(song: MusicTrack, bounds: Rect): Boolean {
         if (busy) return false
+        cancelClose()
         targetSources = null
         directAddition = true
         fromLyricsTitle = false
@@ -87,6 +93,7 @@ internal class MainSourcePlaylistSongMenuState(
 
     fun openBatch(songs: List<MusicTrack>, bounds: Rect, chooseTargets: Boolean = true) {
         if (busy || songs.isEmpty()) return
+        cancelClose()
         targetSources = null
         directAddition = false
         fromLyricsTitle = false
@@ -117,6 +124,7 @@ internal class MainSourcePlaylistSongMenuState(
 
     fun open(song: MusicTrack, bounds: Rect, fromLyricsTitle: Boolean = false) {
         if (busy) return
+        cancelClose()
         targetSources = null
         directAddition = false
         this.fromLyricsTitle = fromLyricsTitle
@@ -138,8 +146,31 @@ internal class MainSourcePlaylistSongMenuState(
         }
     }
 
-    fun dismiss() { if (!busy) expanded = false }
-    fun back() { if (!busy) { if (editing) { editing = false; editForm = null } else if (choosingArtist) choosingArtist = false else if (choosing && batchTracks.isEmpty() && !directAddition) choosing = false else dismiss() } }
+    /** 发起关闭：只置 closing，真正的 expanded 落下由宿主在退场动画结束后调用 finishClose。 */
+    fun dismiss() { if (!busy && expanded && !closing) closing = true }
+
+    /** 选中叶子条目：先缩回菜单，动画结束才执行动作（FlClash 的 _runPicked 时序）。 */
+    fun dismissAfter(action: () -> Unit) {
+        if (busy || !expanded || closing) return
+        afterClose = action
+        closing = true
+    }
+
+    /** 宿主退场动画结束时调用：落下 expanded 并执行延迟的选中动作。 */
+    internal fun finishClose() {
+        val action = afterClose
+        afterClose = null
+        closing = false
+        expanded = false
+        action?.invoke()
+    }
+
+    /** 退场途中重新打开：取消关闭并丢弃未执行的延迟动作。 */
+    private fun cancelClose() {
+        if (closing) { closing = false; afterClose = null }
+    }
+
+    fun back() { if (!busy && !closing) { if (editing) { editing = false; editForm = null } else if (choosingArtist) choosingArtist = false else if (choosing && batchTracks.isEmpty() && !directAddition) choosing = false else dismiss() } }
 
     /** 先显示本地与音源缓存的歌单，再后台刷新替换；刷新不占用 busy，不锁住已显示的歌单。 */
     fun choose() {

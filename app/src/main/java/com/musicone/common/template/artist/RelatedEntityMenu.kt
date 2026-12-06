@@ -6,13 +6,20 @@ import androidx.compose.material3.MaterialTheme
 
 import androidx.compose.animation.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.*
 
 @Composable
@@ -62,9 +69,18 @@ private fun ArtistMenuRow(
     artworkVisible: Boolean,
     click: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, onClick = click).padding(horizontal = 10.dp),
+    // 与 SongMenuRow 同规格：高约 44dp、按下瞬时高亮、无涟漪（头像 32dp + 上下 padding 6 = 44）。
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
+    val highlight = if (dark) Color(0x40CCCCCC) else Color(0x66BCBCBC)
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+        .background(if (pressed) highlight else Color.Transparent, RoundedCornerShape(16.dp))
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = click)
+        .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (mid != null) MenuArtistArtwork(mid, "menu:${menu.track?.id}:$mid", artistName.take(1), artworkVisible)
-        Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f), fontSize = 14.sp)
+        Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f),
+            fontSize = 15.sp, lineHeight = 20.sp)
     }
 }

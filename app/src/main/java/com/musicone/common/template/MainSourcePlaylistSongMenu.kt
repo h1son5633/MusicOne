@@ -1,42 +1,63 @@
 package com.musicone
 
-import androidx.compose.material3.MaterialTheme
-
+import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** 歌曲菜单独立持有状态与采样层，不将写入和菜单动画塞进页面主组件。 */
 @Composable
@@ -97,7 +118,13 @@ internal fun MainSourcePlaylistSongMenuHost(
     val frame = LocalEntityFrame.current
     val entities = LocalEntityNavigation.current
     SideEffect { if (!addOnly) { if (frame != null) frame.menu = menu else if (menu.expanded) entities?.rootMenu = menu } }
-    DisposableEffect(menu) { onDispose { if (entities?.rootMenu === menu) entities.rootMenu = null } }
+    DisposableEffect(menu) {
+        onDispose {
+            if (entities?.rootMenu === menu) entities.rootMenu = null
+            // 宿主在退场途中离场时也要把延迟动作执行掉，不能丢。
+            if (menu.closing) menu.finishClose()
+        }
+    }
     val backdrop = rememberGraphicsLayer()
     val surface = rememberGraphicsLayer()
     val artistArtwork = remember(menu) { MenuArtistArtworkState(scope) }
@@ -112,11 +139,8 @@ internal fun MainSourcePlaylistSongMenuHost(
     }
     var bounds by remember { mutableStateOf(Rect.Zero) }
     SideEffect { menu.backdropLayer = backdrop; menu.backdropBounds = bounds; menu.liveBackdrop = liveBackdrop }
-    var menuSize by remember { mutableStateOf(IntSize.Zero) }
-    val density = LocalDensity.current
-    val visibility = remember(menu) { MutableTransitionState(false) }
-    visibility.targetState = menu.expanded
-    val menuVisible = menu.expanded || visibility.currentState || !visibility.isIdle
+    // expanded 在退场动画期间保持 true，visible 与之同步即可。
+    val menuVisible = menu.expanded
     SideEffect { menu.visible = menuVisible }
     PhonePlayerMenuLock(menu, menuVisible)
     CompositionLocalProvider(LocalSongMenuWorking provides menu.busy, LocalPlaylistRemovals provides removalActions,
@@ -132,131 +156,297 @@ internal fun MainSourcePlaylistSongMenuHost(
             val coordinates = PlayerMenuCoordinates(bounds, menuRotation)
             val localAnchor = coordinates.rectInMenu(menu.anchor)
             val localBounds = coordinates.localBounds
+            val density = LocalDensity.current
             val keyboardInset = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
             // 键盘始终占物理底边，横向画布中对应左/右边，不能误扣菜单高度。
             val keyboardSide = if (menuRotation != 0) keyboardInset.coerceAtMost((maxWidth - 24.dp).coerceAtLeast(0.dp)) else 0.dp
             val leftInset = if (menuRotation < 0) keyboardSide else 0.dp
             val usableWidth = maxWidth - keyboardSide
-            // 卡片宽度与播放器音质菜单（AudioQualityButton 的 292.dp）对齐：360.dp 在手机上接近满屏宽，显得笨重。
-            val baseWidth = minOf(292.dp, (usableWidth - 24.dp).coerceAtLeast(1.dp))
-            val expandedWidth = minOf(if (menu.editing) 420.dp else 292.dp, (usableWidth - 24.dp).coerceAtLeast(1.dp))
             val usableHeight = maxHeight - maxOf(bottomInset, if (menuRotation == 0) keyboardInset else 0.dp)
             val availableHeight = (usableHeight - 84.dp).coerceAtLeast(100.dp)
-            val width = if (menu.editing) expandedWidth else baseWidth
-            val height = if (relatedOnly) with(density) { menuSize.height.toDp() }.takeIf { it > 0.dp }
-                ?: minOf(176.dp, availableHeight) else minOf(320.dp, availableHeight)
-            val targetX = if (menu.editing) leftInset + (usableWidth - width) / 2 else with(density) { localAnchor.right.toDp() - width }
-                .coerceIn(leftInset + 12.dp, (leftInset + usableWidth - width - 12.dp).coerceAtLeast(leftInset + 12.dp))
-            val targetY = if (menu.editing) ((usableHeight - minOf(560.dp, availableHeight)) / 2).coerceAtLeast(12.dp) else with(density) { localAnchor.top.toDp() - height - 8.dp }
-                .coerceIn(60.dp, (usableHeight - height - 12.dp).coerceAtLeast(60.dp))
+            val screenMargin = 16.dp
+            val reduceMotion = ExperiencePreferences.options.reduceMotion
+
+            // ---- FlClash 式变形：从「…」按钮处以欠阻尼弹簧长出，退场 500ms 缩回，圆角由胶囊收方。 ----
+            val openProgress = remember(menu) { Animatable(0f) }
+            val cornerProgress = remember(menu) { Animatable(0f) }
+            val levelProgress = remember(menu) { Animatable(0f) }
+            // 打开瞬间若已在选择页（多选/长按收藏直达），一级卡直接呈现选择页，不走叠卡。
+            var openedAsChoosing by remember(menu) { mutableStateOf(false) }
+            var wasExpanded by remember(menu) { mutableStateOf(false) }
+            SideEffect {
+                if (menu.expanded && !wasExpanded) openedAsChoosing = menu.choosing
+                wasExpanded = menu.expanded
+            }
+            LaunchedEffect(menu.expanded, menu.closing) {
+                if (menu.expanded && !menu.closing && openProgress.value < 1f) {
+                    launch {
+                        cornerProgress.snapTo(0f)
+                        if (!reduceMotion) delay(70)
+                        cornerProgress.animateTo(1f, if (reduceMotion) snap() else spring(dampingRatio = .75f, stiffness = 324f))
+                    }
+                    openProgress.animateTo(1f, if (reduceMotion) snap() else spring(dampingRatio = .754f, stiffness = 400f))
+                }
+            }
+            LaunchedEffect(menu.closing) {
+                if (menu.closing) {
+                    // 打开途中就关闭时按已播比例缩短退场（FlClash didPop 同款处理），保证回收速度一致。
+                    val duration = (500 * openProgress.value).roundToInt().coerceAtLeast(1)
+                    openProgress.animateTo(0f, if (reduceMotion) snap() else tween(duration, CubicBezierEasing(.3f, 0f, .7f, 1f)))
+                    menu.finishClose()
+                }
+            }
+            LaunchedEffect(menu.choosing) {
+                if (openedAsChoosing) levelProgress.snapTo(1f)
+                else if (menu.choosing) levelProgress.animateTo(1f,
+                    if (reduceMotion) snap() else spring(dampingRatio = .86f, stiffness = 380f))
+                else levelProgress.animateTo(0f, if (reduceMotion) snap() else tween(340))
+            }
+
+            // ---- FlClash 实色表面：深色 surfaceContainerHigh / 浅色 surfaceBright，无描边，单层柔影。 ----
+            val darkMenu = MaterialTheme.colorScheme.surface.luminance() < .5f
+            val menuBackground = if (darkMenu) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surfaceBright
+            val shadowColor = Color.Black.copy(alpha = if (darkMenu) .177f else .118f)
+            // 宽度内容驱动，钳制 160–280dp（FlClash _menuMinWidth/_menuMaxWidth）。
+            val maxCardWidth = minOf(280.dp, (usableWidth - screenMargin * 2).coerceAtLeast(1.dp))
+            val minCardWidth = minOf(160.dp, maxCardWidth)
+            var cardSize by remember(menu) { mutableStateOf(IntSize.Zero) }
+            var stackCoordinates by remember(menu) { mutableStateOf<LayoutCoordinates?>(null) }
+            var addRowRect by remember(menu) { mutableStateOf(Rect.Zero) }
+            val cardWidth = if (cardSize.width > 0) with(density) { cardSize.width.toDp() } else maxCardWidth
+            val cardHeight = if (cardSize.height > 0) with(density) { cardSize.height.toDp() }
+                else minOf(320.dp, availableHeight)
+            val targetX = with(density) { localAnchor.right.toDp() } - cardWidth
+                .coerceIn(leftInset + screenMargin, (leftInset + usableWidth - cardWidth - screenMargin).coerceAtLeast(leftInset + screenMargin))
+            // overAnchorEnd：右缘与按钮右缘对齐，顶端盖住按钮顶部再上重叠 8dp，随后钳制进屏幕边距。
+            val targetY = (with(density) { localAnchor.top.toDp() } - 8.dp)
+                .coerceIn(screenMargin, (usableHeight - cardHeight - screenMargin).coerceAtLeast(screenMargin))
             val x by animateDpAsState(targetX, musicMotion(320), label = "歌曲菜单横向变换")
             val y by animateDpAsState(targetY, musicMotion(320), label = "歌曲菜单纵向变换")
-            // 整体弹出/收起、内容切换和位置追平属于同一次运动，全部结束后才恢复点击。
-            val chromeMoving = visibility.currentState != visibility.targetState ||
+            // 变形/退场/位置追平未结束前整卡不响应指针，避免用中间尺寸开页或回退。
+            val chromeMoving = menu.closing || openProgress.isRunning || cornerProgress.isRunning || levelProgress.isRunning ||
                 abs(y.value - targetY.value) > .5f || abs(x.value - targetX.value) > .5f
             val contentHeight = if (avoidQueueRow) maxHeight else if (relatedOnly) availableHeight else
-                (usableHeight - y - 12.dp).coerceAtLeast(80.dp)
-            val availableBounds = with(density) { Rect(leftInset.toPx(), 0f, (leftInset + usableWidth).toPx(), localBounds.height) }
-            val placement = if (avoidQueueRow) Modifier.queueSongMenuPlacement(localAnchor, localBounds, availableBounds) else Modifier.offset(x, y)
-            AnimatedVisibility(visibility,
-                enter = fadeIn(musicMotion(220)) + if (avoidQueueRow) EnterTransition.None else scaleIn(musicMotion(280), initialScale = .84f,
-                    transformOrigin = qualityMenuTransformOrigin(localAnchor.center, localBounds)),
-                exit = fadeOut(musicMotion(180)) + if (avoidQueueRow) ExitTransition.None else scaleOut(musicMotion(220), targetScale = .92f,
-                    transformOrigin = qualityMenuTransformOrigin(localAnchor.center, localBounds))) {
+                minOf(336.dp, (usableHeight - y - screenMargin).coerceAtLeast(80.dp))
+            val fling = rememberPlayerVerticalFling(menuRotation)
+            // 歌手头像跟随一级卡显隐：展开淡入，子卡压住时随父卡一同变淡。
+            val artworkAlpha = remember { derivedStateOf { openProgress.value * (1f - levelProgress.value) } }
+
+            val progress = openProgress.value
+            val cardWpx = cardSize.width.toFloat()
+            val cardHpx = cardSize.height.toFloat()
+            val origin = if (avoidQueueRow || cardWpx <= 0f || cardHpx <= 0f)
+                qualityMenuTransformOrigin(localAnchor.center, localBounds)
+            else with(density) {
+                TransformOrigin(
+                    ((localAnchor.center.x - x.toPx()) / cardWpx).coerceIn(0f, 1f),
+                    ((localAnchor.center.y - y.toPx()) / cardHpx).coerceIn(0f, 1f),
+                )
+            }
+            val scaleX = if (cardWpx > 0f) {
+                val start = (localAnchor.width / cardWpx).coerceIn(.02f, 1f)
+                start + (1f - start) * progress
+            } else 1f
+            val scaleY = if (cardHpx > 0f) {
+                val start = (localAnchor.height / cardHpx).coerceIn(.02f, 1f)
+                start + (1f - start) * progress
+            } else 1f
+            val cornerRadius = with(density) {
+                val capsule = (minOf(localAnchor.width, localAnchor.height).toDp() / 2).coerceAtLeast(0.dp)
+                capsule + (24.dp - capsule) * cornerProgress.value
+            }
+            val cardShape = RoundedCornerShape(cornerRadius)
+            val blurRadiusPx = with(density) { 4.dp.toPx() } * (1f - progress)
+            val level = levelProgress.value
+            // 直达选择页时一级卡本身就是子卡内容，不存在父卡压暗/拦截，层级视觉一律归零。
+            val stackLevel = if (openedAsChoosing) 0f else level
+
+            if (menu.expanded) {
                 PlayerHighFrameRateWhile { true }
-                Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { menu.dismiss() }) {
-                    MusicOneBackdropGlass(
-                        backdropLayer = backdrop, backdropBounds = bounds,
-                        // 外层按当前动画尺寸裁圆角，避免目标尺寸的底部圆角被矩形窗口截平。
-                        modifier = placement.onSizeChanged { menuSize = it }
-                            .onGloballyPositioned { menu.surfaceBounds = it.boundsInRoot() }
-                            .playerMenuSurfaceSnapshot(surface, menuRotation)
-                            .clip(RoundedCornerShape(28.dp))
-                            .animateContentSize(musicMotion(320))
-                            .clickable(remember { MutableInteractionSource() }, null) {},
-                        shape = RoundedCornerShape(28.dp), blurRadius = 24.dp,
-                        containerColor = if (relatedOnly || addOnly) MaterialTheme.colorScheme.surface.copy(alpha = .72f) else playlistMenuContainer,
-                        fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface.copy(alpha = .2f)),
-                    ) {
-                        AnimatedContent(Triple(menu.choosing, menu.choosingArtist, menu.editing), label = "歌曲菜单展开收回",
-                            transitionSpec = {
-                                val direction = if (targetState.first || targetState.second || targetState.third) 1 else -1
-                                ((fadeIn(musicMotion(240)) + slideInVertically(musicMotion(320)) { direction * it / 8 }) togetherWith
-                                    (fadeOut(musicMotion(160)) + slideOutVertically(musicMotion(240)) { -direction * it / 8 }))
-                                    .using(SizeTransform(clip = true, sizeAnimationSpec = { _, _ -> musicMotion(320) }))
-                            }) { phase ->
-                            val artworkAlpha = transition.animateFloat(
-                                transitionSpec = { musicMotion(if (targetState == EnterExitState.Visible) 240 else 160) },
-                                label = "菜单头像内容过渡",
-                            ) { if (it == EnterExitState.Visible) 1f else 0f }
-                            val choosing = phase.first
-                            val fling = rememberPlayerVerticalFling(menuRotation)
-                            // 展开或收回的尺寸动画尚未结束，点击会用中间尺寸开页或回退，整块内容先不响应指针。
-                            val resizing = transition.currentState != transition.targetState
-                            Column(Modifier.songMenuPointerLock(chromeMoving || resizing)
-                                .width(if (choosing || phase.third) expandedWidth else baseWidth)
-                                .heightIn(max = contentHeight).then(fling.modifier)
-                                .verticalScroll(rememberScrollState(), flingBehavior = fling.behavior).padding(14.dp)
-                                ) {
-                                Text(if (phase.third) "编辑歌曲资料" else if (choosing) { if (menu.batchTracks.isEmpty()) "添加到歌单" else "添加 ${menu.batchTracks.size} 首到歌单" } else if (menu.batchTracks.isNotEmpty()) "已选 ${menu.batchTracks.size} 首歌曲" else menu.track?.title.orEmpty(),
-                                    color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { menu.dismiss() })
+                if (menu.editing) {
+                    // 编辑资料表单不纳入 FlClash 菜单形态：保持原有居中玻璃卡与 420dp 宽度，
+                    // 只借用 openProgress 做显隐，开关流程与菜单共用同一套退场。
+                    Box(Modifier.fillMaxSize().padding(bottom = if (menuRotation == 0) keyboardInset else 0.dp),
+                        contentAlignment = Alignment.Center) {
+                        MusicOneBackdropGlass(
+                            backdropLayer = backdrop, backdropBounds = bounds,
+                            modifier = Modifier.width(minOf(420.dp, (usableWidth - 24.dp).coerceAtLeast(1.dp)))
+                                .heightIn(max = minOf(560.dp, availableHeight))
+                                .onGloballyPositioned { menu.surfaceBounds = it.boundsInRoot() }
+                                .playerMenuSurfaceSnapshot(surface, menuRotation)
+                                .graphicsLayer { alpha = progress }
+                                .clickable(remember { MutableInteractionSource() }, null) {},
+                            shape = RoundedCornerShape(28.dp), blurRadius = 24.dp,
+                            containerColor = playlistMenuContainer,
+                            fallbackColor = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface.copy(alpha = .2f)),
+                        ) {
+                            Column(Modifier.songMenuPointerLock(chromeMoving)
+                                .verticalScroll(rememberScrollState(), flingBehavior = fling.behavior)
+                                .padding(14.dp)) {
+                                Text("编辑歌曲资料", color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold, fontSize = 14.sp,
                                     modifier = Modifier.padding(10.dp))
-                                menu.message?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
-                                    modifier = Modifier.padding(10.dp)) }
-                                if (phase.third) {
-                                    LibraryTrackEditor(menu)
-                                } else if (choosing) {
-                                    SongMenuRow("返回", enabled = !menu.busy) { menu.back() }
-                                    menu.targets.forEach { target ->
-                                        PlaylistAddMenuRow(target.title + if (!target.isManagedLibrary && menu.batchTracks.any { it.source != target.source }) "（可添加 ${menu.batchTracks.count { it.source == target.source }} 首）" else "",
-                                            target, menu, onChanged)
-                                    }
-                                    if (menu.targets.isEmpty() && !menu.busy && !menu.loadingTargets) SongMenuRow("重新加载", true) { menu.choose() }
-                                } else {
-                                    if (removable && !phase.second) SongMenuRow(if (favorites) "移除我喜欢" else "移出当前歌单", !menu.busy) {
-                                        if (favorites && menu.batchTracks.isNotEmpty()) {
-                                            val removals = menu.batchTracks.filter { it.id !in favoriteActions.state.deferredRemovalIds &&
-                                                it.id !in favoriteActions.state.updating }
-                                            removals.forEach(favoriteActions.toggleDeferredRemoval)
-                                            selection.close()
-                                            menu.dismiss()
-                                        }
-                                        else if (favorites) { menu.track?.let(onFavorite); menu.dismiss() }
-                                        else {
-                                            (menu.batchTracks.ifEmpty { listOfNotNull(menu.track) }).forEach { removalActions.set(it, true) }
-                                            selection.close()
-                                            menu.dismiss()
-                                        }
-                                    }
-                                    if (localMirror && !phase.second && menu.batchTracks.isNotEmpty()) SongMenuRow("从本地音乐移除", !menu.busy && !musicLibraryUi.busy) {
-                                        val tracks = menu.batchTracks
-                                        selection.close()
-                                        menu.dismiss()
-                                        musicLibraryUi.removeLocal(tracks)
-                                    }
-                                    if (!relatedOnly && !phase.second && menu.batchTracks.isEmpty() && queueActions != null) {
-                                        SongMenuRow(if (queueMenu) "下一首播放" else "插入队列", !menu.busy) {
-                                            menu.track?.let(queueActions.insertNext)
-                                            menu.dismiss()
-                                        }
-                                        if (queueMenu) SongMenuRow("移出队列", !menu.busy) {
-                                            val selected = menu.track
-                                            menu.dismiss()
-                                            selected?.let(queueActions.remove)
-                                        }
-                                    }
-                                    if (!relatedOnly && !phase.second) SongMenuRow("添加到", !menu.busy) { menu.choose() }
-                                    if (!phase.second && menu.batchTracks.isEmpty()) LibrarySongMenuActions(menu, playlist, playerMenu = relatedOnly, hasLyrics = hasLyrics)
-                                    if (!addOnly && !menu.fromLyricsTitle && menu.batchTracks.isEmpty() && menu.track?.source != MusicSource.LOCAL) {
+                                LibraryTrackEditor(menu)
+                            }
+                        }
+                    }
+                } else {
+                    val stackPlacement = if (avoidQueueRow) {
+                        val availableBounds = with(density) { Rect(leftInset.toPx(), 0f, (leftInset + usableWidth).toPx(), localBounds.height) }
+                        Modifier.queueSongMenuPlacement(localAnchor, localBounds, availableBounds)
+                    } else Modifier.offset(x, y)
+                    Box(stackPlacement
+                        .onGloballyPositioned { stackCoordinates = it }
+                        .graphicsLayer {
+                            transformOrigin = origin
+                            this.scaleX = scaleX
+                            this.scaleY = scaleY
+                            alpha = progress
+                            clip = false
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurRadiusPx > 0f) {
+                                renderEffect = BlurEffect(blurRadiusPx, blurRadiusPx, TileMode.Clamp)
+                            }
+                        }
+                        .clickable(remember { MutableInteractionSource() }, null) {}) {
+                        // 父卡：子菜单展开时以自身为轴缩 5% 并压暗（FlClash 叠卡的下层）。
+                        Box(Modifier.graphicsLayer { scaleX = 1f - .05f * stackLevel; scaleY = 1f - .05f * stackLevel }) {
+                            Box(
+                                Modifier.onSizeChanged { cardSize = it }
+                                    .onGloballyPositioned { menu.surfaceBounds = it.boundsInRoot() }
+                                    .playerMenuSurfaceSnapshot(surface, menuRotation)
+                                    .shadow(16.dp, cardShape, ambientColor = shadowColor, spotColor = shadowColor)
+                                    .background(menuBackground, cardShape)
+                                    .clip(cardShape),
+                            ) {
+                                Column(
+                                    Modifier.songMenuPointerLock(chromeMoving || (!openedAsChoosing && menu.choosing))
+                                        .widthIn(min = minCardWidth, max = maxCardWidth)
+                                        .width(IntrinsicSize.Max)
+                                        .heightIn(max = contentHeight)
+                                        .then(fling.modifier)
+                                        .verticalScroll(rememberScrollState(), flingBehavior = fling.behavior)
+                                        .padding(8.dp),
+                                ) {
+                                    if (openedAsChoosing) {
+                                        SongMenuChoosingHeader(menu, arrowRotation = 90f)
+                                        SongMenuDivider()
+                                        SongMenuChoosingRows(menu, onChanged)
+                                    } else if (menu.choosingArtist) {
+                                        Text(menu.track?.title.orEmpty(),
+                                            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                                        menu.message?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
                                         CompositionLocalProvider(LocalMenuArtistContentAlpha provides artworkAlpha) {
-                                            RelatedEntityMenu(
-                                                menu,
-                                                phase.second,
-                                                artworkVisible = phase == Triple(menu.choosing, menu.choosingArtist, menu.editing),
-                                            )
+                                            RelatedEntityMenu(menu, choosingArtist = true, artworkVisible = !menu.choosing)
                                         }
+                                    } else {
+                                        Text(if (menu.batchTracks.isNotEmpty()) "已选 ${menu.batchTracks.size} 首歌曲" else menu.track?.title.orEmpty(),
+                                            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                                        menu.message?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+                                        if (removable) SongMenuRow(if (favorites) "移除我喜欢" else "移出当前歌单", !menu.busy) {
+                                            menu.dismissAfter {
+                                                if (favorites && menu.batchTracks.isNotEmpty()) {
+                                                    menu.batchTracks.filter { it.id !in favoriteActions.state.deferredRemovalIds &&
+                                                        it.id !in favoriteActions.state.updating }
+                                                        .forEach(favoriteActions.toggleDeferredRemoval)
+                                                } else if (favorites) {
+                                                    menu.track?.let(onFavorite)
+                                                } else {
+                                                    (menu.batchTracks.ifEmpty { listOfNotNull(menu.track) }).forEach { removalActions.set(it, true) }
+                                                }
+                                                selection.close()
+                                            }
+                                        }
+                                        if (localMirror && menu.batchTracks.isNotEmpty()) SongMenuRow("从本地音乐移除", !menu.busy && !musicLibraryUi.busy) {
+                                            val tracks = menu.batchTracks
+                                            menu.dismissAfter {
+                                                selection.close()
+                                                musicLibraryUi.removeLocal(tracks)
+                                            }
+                                        }
+                                        if (!relatedOnly && menu.batchTracks.isEmpty() && queueActions != null) {
+                                            SongMenuRow(if (queueMenu) "下一首播放" else "插入队列", !menu.busy) {
+                                                menu.dismissAfter { menu.track?.let(queueActions.insertNext) }
+                                            }
+                                            if (queueMenu) SongMenuRow("移出队列", !menu.busy) {
+                                                val selected = menu.track
+                                                menu.dismissAfter { selected?.let(queueActions.remove) }
+                                            }
+                                        }
+                                        if (!relatedOnly) Box(Modifier.onGloballyPositioned { row ->
+                                            val root = stackCoordinates
+                                            if (root != null && root.isAttached && row.isAttached) {
+                                                val pos = root.localPositionOf(row, Offset.Zero)
+                                                addRowRect = Rect(pos.x, pos.y, pos.x + row.size.width, pos.y + row.size.height)
+                                            }
+                                        }) {
+                                            SongMenuRow("添加到", !menu.busy) { menu.choose() }
+                                        }
+                                        if (menu.batchTracks.isEmpty()) LibrarySongMenuActions(menu, playlist, playerMenu = relatedOnly, hasLyrics = hasLyrics)
+                                        if (!addOnly && !menu.fromLyricsTitle && menu.batchTracks.isEmpty() && menu.track?.source != MusicSource.LOCAL) {
+                                            CompositionLocalProvider(LocalMenuArtistContentAlpha provides artworkAlpha) {
+                                                RelatedEntityMenu(menu, choosingArtist = false, artworkVisible = !menu.choosing)
+                                            }
+                                        }
+                                    }
+                                }
+                                // 父卡压暗罩：surface 色 alpha 随层级进度至 0.4（FlClash _levelFadeStep 上限）。
+                                if (stackLevel > 0f) Box(Modifier.matchParentSize()
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = .4f * stackLevel)))
+                            }
+                        }
+                        // 点被盖住的父卡任意处 = 收回子卡（FlClash 同款交互）。
+                        if (stackLevel > 0f) Box(Modifier.matchParentSize()
+                            .clickable(remember { MutableInteractionSource() }, null) { if (!menu.busy) menu.back() })
+                        if (!openedAsChoosing && (menu.choosing || level > 0f)) {
+                            // 子卡：从「添加到」行矩形原地长出，右缘与父卡对齐钉住，逐层 ×1.12 放宽。
+                            val eightPx = with(density) { 8.dp.toPx() }
+                            val rowRect = if (addRowRect.isEmpty) Rect(cardWpx - with(density) { 200.dp.toPx() }, 0f,
+                                cardWpx, with(density) { 44.dp.toPx() }) else addRowRect
+                            val childTargetWpx = (cardWpx * 1.12f)
+                                .coerceIn(with(density) { minCardWidth.toPx() }, with(density) { maxCardWidth.toPx() })
+                            val childRowCount = menu.targets.size +
+                                if (menu.targets.isEmpty() && !menu.busy && !menu.loadingTargets) 1 else 0
+                            val childTargetH = minOf(44.dp + 17.dp + childRowCount * 44.dp +
+                                if (menu.message != null) 30.dp else 0.dp, minOf(336.dp, availableHeight))
+                            val childTargetHpx = with(density) { childTargetH.toPx() }
+                            val childTargetXpx = cardWpx - childTargetWpx
+                            val childTargetYpx = if (avoidQueueRow) rowRect.top - eightPx else {
+                                val topMarginPx = with(density) { screenMargin.toPx() }
+                                val yPx = with(density) { y.toPx() }
+                                val usableHpx = with(density) { usableHeight.toPx() }
+                                (rowRect.top - eightPx).coerceIn(topMarginPx - yPx,
+                                    (usableHpx - childTargetHpx - topMarginPx - yPx).coerceAtLeast(topMarginPx - yPx))
+                            }
+                            val curXpx = rowRect.left + (childTargetXpx - rowRect.left) * level
+                            val curYpx = rowRect.top + (childTargetYpx - rowRect.top) * level
+                            val curWpx = rowRect.width + (childTargetWpx - rowRect.width) * level
+                            val curHpx = rowRect.height + (childTargetHpx - rowRect.height) * level
+                            val childShape = RoundedCornerShape((16f + 8f * level).dp)
+                            Box(Modifier.songMenuOverlay(
+                                    with(density) { curXpx.toDp() }, with(density) { curYpx.toDp() },
+                                    with(density) { curWpx.toDp() }, with(density) { curHpx.toDp() })
+                                .shadow(12.dp, childShape, ambientColor = shadowColor, spotColor = shadowColor)
+                                .background(menuBackground, childShape)
+                                .clip(childShape)
+                                .clickable(remember { MutableInteractionSource() }, null) {}) {
+                                Column(Modifier.fillMaxSize()) {
+                                    SongMenuChoosingHeader(menu, arrowRotation = 90f * level)
+                                    SongMenuDivider()
+                                    Column(Modifier.weight(1f)
+                                        .songMenuPointerLock(chromeMoving || levelProgress.isRunning)
+                                        .verticalScroll(rememberScrollState(), flingBehavior = fling.behavior)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        .graphicsLayer { alpha = ((level - .05f) / .35f).coerceIn(0f, 1f) }) {
+                                        SongMenuChoosingRows(menu, onChanged)
                                     }
                                 }
                             }
@@ -266,7 +456,7 @@ internal fun MainSourcePlaylistSongMenuHost(
             }
             }
             }
-            MenuArtistArtworkOverlay(artistArtwork, bounds, menu.expanded, menuRotation)
+            MenuArtistArtworkOverlay(artistArtwork, bounds, menu.expanded && !menu.closing, menuRotation)
         }
     }
     // 在详情页之后注册，返回键优先收回子菜单，不直接关闭歌单。
@@ -280,15 +470,65 @@ internal fun SongMenuRow(label: String, enabled: Boolean, onClick: () -> Unit) {
 
 @Composable
 internal fun SongMenuRow(label: String, enabled: Boolean, trailing: @Composable () -> Unit, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = enabled, onClick = onClick)
-        .padding(horizontal = 10.dp, vertical = 15.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled || LocalSongMenuWorking.current) 1f else .38f), fontSize = 14.sp,
+    // FlClash 行规格：高约 44dp（上下 padding 12 + 15sp/20sp 行高），按下瞬间整行铺高亮、无涟漪。
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
+    val highlight = if (dark) Color(0x40CCCCCC) else Color(0x66BCBCBC)
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+        .background(if (pressed) highlight else Color.Transparent, RoundedCornerShape(16.dp))
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled || LocalSongMenuWorking.current) 1f else .38f),
+            fontSize = 15.sp, lineHeight = 20.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         trailing()
     }
 }
 
 internal val LocalSongMenuWorking = staticCompositionLocalOf { false }
+
+/** 子卡标题行：即父条目「添加到」的复刻，箭头随展开进度旋转 90°，点按收回这一层。 */
+@Composable
+private fun SongMenuChoosingHeader(menu: MainSourcePlaylistSongMenuState, arrowRotation: Float) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+        .clickable(enabled = !menu.busy) { menu.back() }
+        .padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (menu.batchTracks.isEmpty()) "添加到歌单" else "添加 ${menu.batchTracks.size} 首到歌单",
+            color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold,
+            fontSize = 15.sp, lineHeight = 20.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Icon(Icons.Default.ChevronRight, contentDescription = "收起",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp).rotate(arrowRotation))
+    }
+}
+
+/** 分节线：总高 17dp（上下各 8 + 线 1），与 FlClash _dividerHeight 一致。 */
+@Composable
+private fun SongMenuDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+}
+
+/** 选择页内容（标题行以下）：错误信息 + 目标歌单行 + 空态重载行；勾选为瞬切、点选保持菜单打开。 */
+@Composable
+private fun SongMenuChoosingRows(menu: MainSourcePlaylistSongMenuState, onChanged: (MusicPlaylist) -> Unit) {
+    menu.message?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+    menu.targets.forEach { target ->
+        PlaylistAddMenuRow(target.title + if (!target.isManagedLibrary && menu.batchTracks.any { it.source != target.source })
+            "（可添加 ${menu.batchTracks.count { it.source == target.source }} 首）" else "",
+            target, menu, onChanged)
+    }
+    if (menu.targets.isEmpty() && !menu.busy && !menu.loadingTargets) SongMenuRow("重新加载", true) { menu.choose() }
+}
+
+/** 覆盖层放置：按指定矩形测量子项，但向父容器上报 0 尺寸，父卡尺寸只由一级卡决定。 */
+private fun Modifier.songMenuOverlay(x: Dp, y: Dp, width: Dp, height: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(Constraints.fixed(width.roundToPx().coerceAtLeast(0), height.roundToPx().coerceAtLeast(0)))
+    layout(0, 0) { placeable.place(x.roundToPx(), y.roundToPx()) }
+}
 
 /**
  * 菜单内容尺寸变化期间吞掉指针事件；只在 Initial 阶段消费，空白处点击收起和键盘事件不受影响。

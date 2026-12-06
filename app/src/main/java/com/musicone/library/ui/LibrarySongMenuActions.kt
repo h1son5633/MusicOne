@@ -16,24 +16,21 @@ internal fun LibrarySongMenuActions(menu: MainSourcePlaylistSongMenuState, playl
         CompositionLocalProvider(LocalSongMenuWorking provides (ui.busy || menu.busy)) {
             if (hasLyrics) {
                 SongMenuRow("修改歌词", !ui.busy && !menu.busy) {
-                    menu.dismiss()
-                    ui.chooseLyrics(track)
+                    menu.dismissAfter { ui.chooseLyrics(track) }
                 }
                 if (track.source.supportsLyricOffset) LyricOffsetMenuActions(menu, track)
             } else {
                 SongMenuRow("添加歌词", !ui.busy && !menu.busy) {
-                    menu.dismiss()
-                    ui.chooseLyrics(track)
+                    menu.dismissAfter { ui.chooseLyrics(track) }
                 }
             }
         }
         return
     }
     PlaylistAddMenuRow("添加到综合歌单", ui.snapshot.unified, menu)
-    if (track.source == MusicSource.LOCAL) SongMenuRow("重新关联音频文件", !ui.busy) { menu.dismiss(); ui.chooseRelinkFile(track) }
+    if (track.source == MusicSource.LOCAL) SongMenuRow("重新关联音频文件", !ui.busy) { menu.dismissAfter { ui.chooseRelinkFile(track) } }
     if (track.source == MusicSource.LOCAL) SongMenuRow("从本地音乐移除", !ui.busy && !menu.busy) {
-        menu.dismiss()
-        ui.removeLocal(listOf(track))
+        menu.dismissAfter { ui.removeLocal(listOf(track)) }
     }
     if (track.source.supportsManualLyrics) {
         val lyricRevision = ui.snapshot.lyricRevision
@@ -41,14 +38,14 @@ internal fun LibrarySongMenuActions(menu: MainSourcePlaylistSongMenuState, playl
             ui.store.lyricAsset(track.id).first != null
         }
         SongMenuRow(if (hasManualLyrics) "修改歌词" else "添加歌词", !ui.busy && !menu.busy) {
-            menu.dismiss()
-            ui.chooseLyrics(track)
+            menu.dismissAfter { ui.chooseLyrics(track) }
         }
         if (hasManualLyrics) SongMenuRow("移除歌词", !ui.busy && !menu.busy) {
-            menu.dismiss()
-            ui.work("正在移除手动歌词…") {
-                ui.store.setLyrics(track.id, null)
-                ui.message = "已移除手动歌词，将使用内嵌或默认歌词"
+            menu.dismissAfter {
+                ui.work("正在移除手动歌词…") {
+                    ui.store.setLyrics(track.id, null)
+                    ui.message = "已移除手动歌词，将使用内嵌或默认歌词"
+                }
             }
         }
     }
@@ -62,6 +59,6 @@ private fun LyricOffsetMenuActions(menu: MainSourcePlaylistSongMenuState, track:
     CompositionLocalProvider(LocalSongMenuWorking provides (ui.busy || menu.busy)) {
         SongMenuRow("歌词提前 0.1 秒", !ui.busy && !menu.busy) { ui.shift(track, -100) }
         SongMenuRow("歌词延后 0.1 秒", !ui.busy && !menu.busy) { ui.shift(track, 100) }
-        SongMenuRow("输入歌词偏移／归零", !ui.busy && !menu.busy) { menu.dismiss(); ui.offset(track) }
+        SongMenuRow("输入歌词偏移／归零", !ui.busy && !menu.busy) { menu.dismissAfter { ui.offset(track) } }
     }
 }
