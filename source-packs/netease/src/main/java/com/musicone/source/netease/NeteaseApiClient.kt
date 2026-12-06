@@ -268,6 +268,26 @@ internal class NeteaseApiClient(
     }
 
     /**
+     * 官方最近播放记录（听歌上报对账用）：返回 (remoteId, playTimeMs) 列表。
+     * 解析防御式：条目可能是 {data:{id}, playTime} 或扁平形状，两种都认；拿不到就空表，
+     * 对账方据此只能得出「未确认」，不会误报已入账。
+     */
+    fun recentPlayedSongs(cookie: String): List<Pair<String, Long>> {
+        if (cookie.isBlank()) return emptyList()
+        val root = postEapi(RECENT_SONGS_EAPI, JSONObject().put("limit", 50), cookie, "最近播放读取失败")
+        val list = root.optJSONArray("list") ?: root.optJSONObject("data")?.optJSONArray("list") ?: return emptyList()
+        return buildList {
+            for (index in 0 until list.length()) {
+                val item = list.optJSONObject(index) ?: continue
+                val data = item.optJSONObject("data") ?: item
+                val id = data.optLong("id").takeIf { it > 0 }?.toString() ?: continue
+                val playTime = item.optLong("playTime").takeIf { it > 0 } ?: data.optLong("playTime")
+                add(id to playTime)
+            }
+        }
+    }
+
+    /**
      * 播放日志走 EAPI + clientlog 域名 + macOS 客户端身份（与 X-Music 逐项核对，2026-11-27）：
      * 日志接口只认客户端通道，网页 weapi 通道会返回成功但不入账；X-Music 的身份表注明
      * 播放日志只认 macOS 档案。其 header 以 JSON 字符串进载荷、Cookie 剔除用户身份字段后
@@ -491,6 +511,7 @@ internal class NeteaseApiClient(
         private const val PLAYBACK_LEGACY_EAPI = "https://interface.music.163.com/eapi/song/enhance/player/url"
         private const val PLAYBACK_EAPI = "https://interface3.music.163.com/eapi/song/enhance/player/url/v1"
         private const val LIKE_EAPI = "https://interface3.music.163.com/eapi/song/like"
+        private const val RECENT_SONGS_EAPI = "https://interface.music.163.com/eapi/play-record/song/list"
         private const val CREATE_PLAYLIST_EAPI = "https://music.163.com/eapi/playlist/create"
         private const val WEBLOG_EAPI = "https://clientlog.music.163.com/eapi/feedback/weblog"
         private const val LYRIC_API = "https://music.163.com/api/song/lyric"

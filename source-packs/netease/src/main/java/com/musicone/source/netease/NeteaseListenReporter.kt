@@ -46,6 +46,8 @@ internal class NeteaseListenReporter(
         var startLogged: Boolean = false,
         var startSkipLogged: Boolean = false,
         var playLogged: Boolean = false,
+        /** 会话开始的本地时刻：上报后对账时只认 playTime 不早于它的官方记录。 */
+        val startedAtMs: Long = System.currentTimeMillis(),
     )
 
     private var active: Session? = null
@@ -190,7 +192,9 @@ internal class NeteaseListenReporter(
         session.playLogged = true
         try {
             withContext(Dispatchers.IO) { owner.api.scrobble(cookie, session.remoteId, seconds) }
-            recordDiag(owner, KEY_STATUS_RECORD, "play", seconds, "请求成功")
+            // 请求成功 ≠ 入账：先写「待对账确认」，随后查官方最近播放对账再定性（见 scheduleReconciliation）。
+            recordDiag(owner, KEY_STATUS_RECORD, "play", seconds, "请求成功，待对账确认")
+            scheduleReconciliation(owner, session, seconds)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -199,8 +203,46 @@ internal class NeteaseListenReporter(
         }
     }
 
+    private var reconcileJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * 上报后对账（学 Coda 的 recentSongs 对账）：延迟多次查官方最近播放，
+     * 命中本会话的歌且 playTime 不早于会话开始（留时钟偏差容差）才改写诊断为「已确认入账」；
+     * 全部落空只写「已上报，未确认入账」。2026-11-30 真机教训：weblog 请求成功但官方侧计数为 0，
+     * 所以未确认前绝不声称已同步。
+     */
+    private fun scheduleReconciliation(owner: NeteasePackageState, session: Session, seconds: Long) {
+        reconcileJob?.cancel()
+        val cookie = owner.credential()
+        val remoteId = session.remoteId
+        val startedAtMs = session.startedAtMs
+        reconcileJob = owner.scope.launch {
+            for (delayMs in RECONCILE_DELAYS_MS) {
+                kotlinx.coroutines.delay(delayMs)
+                val records = try {
+                    withContext(Dispatchers.IO) { owner.api.recentPlayedSongs(cookie) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val confirmed = records.any { (id, playTime) ->
+                    id == remoteId && playTime >= startedAtMs - RECONCILE_TOLERANCE_MS
+                }
+                if (confirmed) {
+                    recordDiag(owner, KEY_STATUS_RECORD, "play", seconds, "已确认入账（官方最近播放已出现）")
+                    return@launch
+                }
+            }
+            recordDiag(owner, KEY_STATUS_RECORD, "play", seconds, "已上报，未确认入账")
+        }
+    }
+
     private companion object {
         const val SETTLE_STEP_MS = 30_000L
+        /** 对账轮询间隔（增量）：累计约 3s / 12s / 30s / 75s / 135s 后各查一次。 */
+        val RECONCILE_DELAYS_MS = longArrayOf(3_000L, 9_000L, 18_000L, 45_000L, 60_000L)
+        const val RECONCILE_TOLERANCE_MS = 120_000L
         const val SYNC_PREFS = "netease_settings"
         const val KEY_SYNC_RECENT = "sync_recent_plays"
         const val KEY_SYNC_RECORD = "sync_play_record"
