@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -51,9 +52,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
         item(span = { GridItemSpan(maxLineSpan) }) { NeteaseSectionHeading("推荐歌曲", if (owner.homeTracks.loading) "正在更新" else "今天可以听这些",
             onRefresh = { owner.refreshHome(true) }, enabled = !owner.homePlaylists.loading && !owner.homeTracks.loading) }
         if (owner.recommendedTracks.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text(if (owner.homeTracks.loading) "正在加载推荐歌曲…" else owner.homeTracks.error ?: "暂时无法加载推荐歌曲") }
-        items(owner.recommendedTracks, key = { it.id }) { track ->
+        itemsIndexed(owner.recommendedTracks, key = { _, track -> track.id }) { index, track ->
             // 首页推荐保持原有不展示 VIP／付费角标规则，其他页面仍按真实权限显示。
-            NeteaseTrackRow(owner, actions, track, showBadges = false)
+            // 点任意一首把整列推荐入队并从这首开始播（学 Coda 的整列入队），不再只播单曲。
+            NeteaseTrackRow(owner, actions, track, showBadges = false,
+                onClick = { owner.play(owner.recommendedTracks, index) })
         }
         owner.message?.let { text -> item(span = { GridItemSpan(maxLineSpan) }) { Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
     }
