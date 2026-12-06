@@ -69,6 +69,7 @@ internal fun MusicPlaylist.toSourceCollection(accountId: String? = sourceAccount
     subtitle = subtitle, description = description, count = count,
     artwork = SourceArtwork(artworkUrl, artworkStart, artworkEnd, artworkMark), owned = isOwned,
     accountFavorites = isPlatformFavorites, payload = (providerData - SOURCE_ORIGINAL_STABLE_ID).sourcePayload(),
+    playCount = playCount,
 )
 
 private fun Map<String, String>.sourcePayload(): SourcePayload = get("sourcePayloadFormat")?.takeIf(String::isNotBlank)?.let {
@@ -85,7 +86,7 @@ internal fun SourceCollection.toMusicPlaylist(tracks: List<MusicTrack> = emptyLi
         value.keys().asSequence().associateWith { value.optString(it) }
     }.getOrDefault(emptyMap()) else mapOf("sourcePayloadFormat" to payload.format,
         "sourcePayloadVersion" to payload.version.toString(), "sourcePayload" to payload.encoded)) + (SOURCE_ORIGINAL_STABLE_ID to stableId),
-    sourceAccountId = identity.accountId, remoteKey = identity.remoteId,
+    sourceAccountId = identity.accountId, remoteKey = identity.remoteId, playCount = playCount,
 )
 
 internal fun List<TimedLyric>.toSourceLyrics() = SourceLyrics(map { line ->

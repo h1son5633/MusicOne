@@ -63,4 +63,5 @@ data class MusicPlaylist(
     val providerData: Map<String, String> = emptyMap(),
     val sourceAccountId: String? = null,
     val remoteKey: String = "",
+    val playCount: Long = 0,
 )

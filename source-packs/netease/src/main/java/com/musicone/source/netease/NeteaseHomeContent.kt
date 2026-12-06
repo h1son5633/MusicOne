@@ -17,7 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,17 +50,22 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             else NeteaseRecommendations(owner)
         } }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Surface(onClick = { owner.openPersonalFm() }, shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Radio, null, Modifier.size(20.dp), tint = NeteaseMusicThemeColor)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("私人FM", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("按你的口味无限续播", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(Icons.Default.PlayArrow, "打开私人FM", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            // 与推荐歌曲行一样完全透明：不画任何底色，直接透出页面底（原先套了不透明 surfaceContainer，深色下像黑块）。
+            val haptic = LocalHapticFeedback.current
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .clickable {
+                    // 播放触发震动：照宿主 PlaybackControlFeedback 的 Confirm 模式，跟随系统触感开关。
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    owner.openPersonalFm()
                 }
+                .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Radio, null, Modifier.size(20.dp), tint = NeteaseMusicThemeColor)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("私人FM", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("按你的口味无限续播", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Default.PlayArrow, "打开私人FM", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) { NeteaseMyPlaylistsSection(owner, onAddClick = { shelfPickerOpen = true }) }
@@ -172,13 +179,11 @@ private fun Modifier.neteaseHomeEdgeLayout(edgeInset: Dp): Modifier =
             owner.myPlaylistsLoading -> Text("正在加载我的歌单…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             owner.myPlaylistsError != null -> Text(owner.myPlaylistsError ?: "我的歌单加载失败",
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            else -> Surface(onClick = onAddClick, shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(8.dp))
-                    Text("添加你的第一个歌单", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+            else -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onAddClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(8.dp))
+                Text("添加你的第一个歌单", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -187,19 +192,17 @@ private fun Modifier.neteaseHomeEdgeLayout(edgeInset: Dp): Modifier =
 /** 竖排小卡：名字在封面上方（一行省略），下面只有封面；长按只从首页移除，绝不删网易云端歌单。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun NeteaseMyPlaylistChip(owner: NeteasePackageState, playlist: NeteasePlaylist, width: Dp) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.width(width).combinedClickable(
-            onClick = { owner.openPlaylist(playlist) },
-            onLongClick = { owner.removeFromHomeShelf(playlist) },
-        )) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(playlist.title, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val bitmap by rememberArtworkBitmap(playlist.artworkUrl, maxSide = 192)
-            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))) {
-                PlaylistSyncedArtwork(bitmap, bitmap == null, playlist.artworkUrl, playlist.artworkStart, playlist.artworkEnd,
-                    playlist.artworkMark, Modifier.fillMaxSize(), 28.sp, RoundedCornerShape(10.dp), playlist.id)
-            }
+    // 同 FM 行：去掉不透明容器底，名字与封面直接躺在页面底上，只保留圆角裁剪给点击水波纹。
+    Column(Modifier.width(width).clip(RoundedCornerShape(16.dp)).combinedClickable(
+        onClick = { owner.openPlaylist(playlist) },
+        onLongClick = { owner.removeFromHomeShelf(playlist) },
+    ).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(playlist.title, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val bitmap by rememberArtworkBitmap(playlist.artworkUrl, maxSide = 192)
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))) {
+            PlaylistSyncedArtwork(bitmap, bitmap == null, playlist.artworkUrl, playlist.artworkStart, playlist.artworkEnd,
+                playlist.artworkMark, Modifier.fillMaxSize(), 28.sp, RoundedCornerShape(10.dp), playlist.id)
         }
     }
 }

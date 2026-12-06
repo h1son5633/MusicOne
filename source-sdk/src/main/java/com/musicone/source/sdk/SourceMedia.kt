@@ -64,7 +64,9 @@ data class SourceCollection(
     val identity: TrackIdentity, val stableId: String, val title: String,
     val subtitle: String = "", val description: String = "", val count: Int? = null,
     val artwork: SourceArtwork = SourceArtwork(), val owned: Boolean = false,
-    val accountFavorites: Boolean = false, val payload: SourcePayload = SourcePayload()
+    val accountFavorites: Boolean = false, val payload: SourcePayload = SourcePayload(),
+    // 播放量（如网易云 playCount）；音源未提供时为 0，宿主据此决定不显示。
+    val playCount: Long = 0
 )
 data class SourceEntity(
     val reference: SourceEntityRef, val description: String = "", val artwork: SourceArtwork = SourceArtwork(),

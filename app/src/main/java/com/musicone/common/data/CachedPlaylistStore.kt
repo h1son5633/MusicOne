@@ -52,7 +52,7 @@ internal fun JSONObject.toStoredPlaylist(): MusicPlaylist {
                             put("templateEntityId", value.optString("id").removePrefix("qq-album-"))
                         }
                     }, sourceAccountId = value.optString("accountId").takeIf { it.isNotBlank() && it != "null" },
-                    remoteKey = value.optString("remoteKey"))
+                    remoteKey = value.optString("remoteKey"), playCount = value.optLong("playCount").coerceAtLeast(0))
 }
 
 internal fun MusicPlaylist.toStoredPlaylistJson(): JSONObject {
@@ -60,7 +60,7 @@ internal fun MusicPlaylist.toStoredPlaylistJson(): JSONObject {
     return JSONObject().put("id", playlist.id).put("source", playlist.source.name).put("sourceId", playlist.source.id)
                 .put("accountId", playlist.sourceAccountId).put("remoteKey", playlist.remoteKey)
                 .put("title", playlist.title).put("subtitle", playlist.subtitle).put("count", playlist.count)
-                .put("description", playlist.description).put("owned", playlist.isOwned)
+                .put("description", playlist.description).put("playCount", playlist.playCount).put("owned", playlist.isOwned)
                 .put("platformFavorites", playlist.isPlatformFavorites)
                 .put("start", playlist.artworkStart).put("end", playlist.artworkEnd).put("mark", playlist.artworkMark)
                 .put("artwork", playlist.artworkUrl.orEmpty()).put("providerData", JSONObject(playlist.providerData))

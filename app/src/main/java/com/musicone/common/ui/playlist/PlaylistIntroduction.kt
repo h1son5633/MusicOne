@@ -104,6 +104,12 @@ internal fun PlaylistIntroduction(
                 maxLines = if (slots == null) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center)
         }
+        // 曲数与播放量一行并排（学 Coda 详情页）；播放量缺失/为 0 的音源只显示曲数，不显示「0 次播放」。
+        val trackCount = playlist.count.takeIf { it > 0 } ?: playlist.tracks.size
+        if (trackCount > 0) Text(
+            if (playlist.playCount > 0) "$trackCount 首歌曲 · ${formatPlayCount(playlist.playCount)} 次播放" else "$trackCount 首歌曲",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, textAlign = TextAlign.Center,
+        )
         if (onChooseCustomBackground != null) {
             TextButton(onClick = { if (hasCustomBackground) backgroundDialogOpen = true else onChooseCustomBackground() }) {
                 Icon(Icons.Default.Wallpaper, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -184,6 +190,20 @@ internal fun PlaylistPlaybackActions(
                 textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth())
         }
     }
+}
+
+/** 播放量按 Coda 的口径折算：不足万显示原数；万级/亿级保留一位小数，尾数 .0 去掉（如 2亿、1万）。 */
+internal fun formatPlayCount(playCount: Long): String = when {
+    playCount < 10_000L -> playCount.toString()
+    playCount < 100_000_000L -> scaledPlayCount(playCount, 10_000L) + "万"
+    else -> scaledPlayCount(playCount, 100_000_000L) + "亿"
+}
+
+private fun scaledPlayCount(value: Long, divisor: Long): String {
+    val tenths = (value * 10 + divisor / 2) / divisor
+    val whole = tenths / 10
+    val fraction = tenths % 10
+    return if (fraction == 0L) whole.toString() else "$whole.$fraction"
 }
 
 @Composable

@@ -28,10 +28,11 @@ internal fun NeteasePlaylist.toCollection(account: String?) = SourceCollection(
     TrackIdentity(NETEASE_SOURCE_ID, account, remoteId()), id, title, subtitle, description, count,
     SourceArtwork(artworkUrl, artworkStart, artworkEnd, artworkMark), isOwned, isPlatformFavorites,
     SourcePayload("netease.playlist", 1, JSONObject().put("id", id).put("title", title).put("subtitle", subtitle)
-        .put("description", description).put("count", count).put("artworkUrl", artworkUrl).put("owned", isOwned).toString()))
+        .put("description", description).put("count", count).put("artworkUrl", artworkUrl).put("owned", isOwned).toString()),
+    playCount = playCount)
 internal fun SourceCollection.toNetease() = NeteasePlaylist(stableId, NeteaseOrigin.NETEASE, title, subtitle, description,
     count ?: 0, artwork.startArgb, artwork.endArgb, artwork.mark, emptyList(), artwork.url, owned, accountFavorites,
-    sourceAccountId = identity.accountId, remoteKey = identity.remoteId)
+    sourceAccountId = identity.accountId, remoteKey = identity.remoteId, playCount = playCount)
 internal fun List<NeteaseLyricLine>.toSourceLyrics() = SourceLyrics(map { line ->
     SourceLyricLine(line.timeMs, line.text, line.words.map { SourceLyricWord(it.startMs, (it.endMs - it.startMs).coerceAtLeast(0), it.text) },
         line.translation, parserVersion = line.parserVersion)

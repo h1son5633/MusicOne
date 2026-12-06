@@ -44,6 +44,7 @@ internal fun JSONObject.parseUserPlaylists(ownerUserId: String = ""): List<Netea
             isOwned = ownerUserId.isNotBlank() &&
                 value.optJSONObject("creator")?.optLong("userId")?.toString() == ownerUserId,
             isPlatformFavorites = value.optInt("specialType") == 5,
+            playCount = value.optLong("playCount").coerceAtLeast(0),
         )
     }.orEmpty()
 
@@ -78,6 +79,7 @@ internal fun JSONObject.parseRecommendedPlaylists(): List<NeteasePlaylist> =
             artworkMark = name.take(1),
             tracks = emptyList(),
             artworkUrl = item.optString("picUrl").takeIf(String::isNotBlank)?.asNeteaseHttpsUrl(),
+            playCount = item.optLong("playCount").coerceAtLeast(0),
         )
     }.orEmpty()
 
@@ -99,6 +101,7 @@ internal fun JSONObject.parseDailyRecommendPlaylists(): List<NeteasePlaylist> =
             artworkMark = name.take(1),
             tracks = emptyList(),
             artworkUrl = item.optString("picUrl").takeIf(String::isNotBlank)?.asNeteaseHttpsUrl(),
+            playCount = item.optLong("playCount").coerceAtLeast(0),
         )
     }.orEmpty()
 
@@ -139,6 +142,7 @@ internal fun JSONObject.parsePlaylistShell(): Pair<NeteasePlaylist, List<String>
         tracks = emptyList(),
         artworkUrl = value.optString("coverImgUrl").takeIf(String::isNotBlank)?.asNeteaseHttpsUrl(),
         isPlatformFavorites = value.optInt("specialType") == 5,
+        playCount = value.optLong("playCount").coerceAtLeast(0),
     )
     val ids = value.optJSONArray("trackIds")?.mapObjects { it.optLong("id").toString() }.orEmpty()
     return playlist to ids

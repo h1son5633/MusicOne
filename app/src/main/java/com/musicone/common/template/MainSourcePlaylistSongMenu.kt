@@ -137,8 +137,9 @@ internal fun MainSourcePlaylistSongMenuHost(
             val keyboardSide = if (menuRotation != 0) keyboardInset.coerceAtMost((maxWidth - 24.dp).coerceAtLeast(0.dp)) else 0.dp
             val leftInset = if (menuRotation < 0) keyboardSide else 0.dp
             val usableWidth = maxWidth - keyboardSide
-            val baseWidth = minOf(360.dp, (usableWidth - 24.dp).coerceAtLeast(1.dp))
-            val expandedWidth = minOf(if (menu.editing) 420.dp else 360.dp, (usableWidth - 24.dp).coerceAtLeast(1.dp))
+            // 卡片宽度与播放器音质菜单（AudioQualityButton 的 292.dp）对齐：360.dp 在手机上接近满屏宽，显得笨重。
+            val baseWidth = minOf(292.dp, (usableWidth - 24.dp).coerceAtLeast(1.dp))
+            val expandedWidth = minOf(if (menu.editing) 420.dp else 292.dp, (usableWidth - 24.dp).coerceAtLeast(1.dp))
             val usableHeight = maxHeight - maxOf(bottomInset, if (menuRotation == 0) keyboardInset else 0.dp)
             val availableHeight = (usableHeight - 84.dp).coerceAtLeast(100.dp)
             val width = if (menu.editing) expandedWidth else baseWidth
