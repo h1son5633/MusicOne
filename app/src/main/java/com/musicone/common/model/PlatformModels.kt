@@ -59,4 +59,5 @@ internal enum class SettingsDestination {
     SUPPLEMENTAL,
     SOURCE_MANAGEMENT,
     AI_ASSISTANT,
+    AUDIO_EFFECTS,
 }

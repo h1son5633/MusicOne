@@ -30,6 +30,8 @@ internal class HiResCompatibleRenderersFactory(context: Context) : DefaultRender
         private set
     var lgAudioSink: LgHiResAudioSink? = null
         private set
+    var audioEffectSink: AudioEffectAudioSink? = null
+        private set
 
     init {
         setEnableDecoderFallback(true)
@@ -66,9 +68,12 @@ internal class HiResCompatibleRenderersFactory(context: Context) : DefaultRender
         val usb = MusicOneUsbAudioSink(delegate, context, PlaybackOptions.usbLosslessOutput).also {
             usbAudioSink = it
         }
-        return if (isLgAudioDevice(android.os.Build.MANUFACTURER)) {
+        val output = if (isLgAudioDevice(android.os.Build.MANUFACTURER)) {
             LgHiResAudioSink(context, usb).also { lgAudioSink = it }
         } else usb
+        // 均衡／左右平衡／单声道：包在全部输出路径之上，参数中性时原样透传（自上游 0.4.1 适配，无自然过渡层）
+        AudioEffectStore.initialize(context)
+        return AudioEffectAudioSink(output).also { audioEffectSink = it }
     }
 
     override fun buildAudioRenderers(
@@ -105,6 +110,7 @@ internal class HiResCompatibleRenderersFactory(context: Context) : DefaultRender
             audioSink = audioSink,
             usbAudioSink = usbAudioSink,
             lgAudioSink = lgAudioSink,
+            audioEffectSink = audioEffectSink,
         )
     }
 }
@@ -120,6 +126,7 @@ private class HiResMediaCodecAudioRenderer(
     audioSink: AudioSink,
     private val usbAudioSink: MusicOneUsbAudioSink?,
     private val lgAudioSink: LgHiResAudioSink?,
+    private val audioEffectSink: AudioEffectAudioSink?,
 ) : MediaCodecAudioRenderer(
     context,
     codecAdapterFactory,
@@ -132,6 +139,7 @@ private class HiResMediaCodecAudioRenderer(
     override fun onInputFormatChanged(formatHolder: FormatHolder): DecoderReuseEvaluation? {
         usbAudioSink?.setSourceFormat(formatHolder.format)
         lgAudioSink?.setSourceFormat(formatHolder.format)
+        audioEffectSink?.setSourceFormat(formatHolder.format)
         return super.onInputFormatChanged(formatHolder)
     }
 
