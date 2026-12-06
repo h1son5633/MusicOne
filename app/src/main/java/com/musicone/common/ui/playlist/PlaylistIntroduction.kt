@@ -111,7 +111,7 @@ internal fun PlaylistIntroduction(
                 Text(if (hasCustomBackground) "背景设置" else "自定义背景")
             }
         }
-        if (showPlaybackActions) PlaylistPlaybackActions(sort, playlist.tracks.isNotEmpty(), onPlay, onShuffle, onSort, playlist.source)
+        if (showPlaybackActions) PlaylistPlaybackActions(sort, playlist.tracks.isNotEmpty() || playlist.count > 0, onPlay, onShuffle, onSort, playlist.source)
         if (showDescription) PlaylistDescription(playlist.description, fixedLayout, playlist.isSourceAlbum)
     }
     if (backgroundDialogOpen) {
@@ -147,25 +147,42 @@ internal fun PlaylistPlaybackActions(
     onSort: (PlaylistSort) -> Unit,
     source: MusicSource,
 ) {
-    Row(
-        Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FilledIconButton(
-            onClick = onShuffle, enabled = hasTracks, modifier = Modifier.size(48.dp), shape = CircleShape,
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f), contentColor = MaterialTheme.colorScheme.onSurface),
-        ) { Icon(Icons.Default.Shuffle, contentDescription = "随机播放") }
-        Button(
-            onClick = onPlay, enabled = hasTracks, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface),
+    val pageActions = LocalPlaylistPagination.current
+    val busy = pageActions?.playBusy == true
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    fun confirmHaptic() = haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("播放", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            FilledIconButton(
+                onClick = { confirmHaptic(); onShuffle() }, enabled = hasTracks && !busy, modifier = Modifier.size(48.dp), shape = CircleShape,
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f), contentColor = MaterialTheme.colorScheme.onSurface),
+            ) { Icon(Icons.Default.Shuffle, contentDescription = "随机播放") }
+            Button(
+                onClick = { confirmHaptic(); onPlay() }, enabled = hasTracks && !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface),
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.surface, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("加载中", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("播放", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            MainSourcePlaylistSortButton(sort, onSort)
         }
-        MainSourcePlaylistSortButton(sort, onSort)
+        // 播放/补页失败不再静默吞进 entry.error：就近显示在按钮下方。
+        pageActions?.entry?.error?.takeIf { it.isNotBlank() }?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
+                textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth())
+        }
     }
 }
 

@@ -27,6 +27,10 @@ internal class PlaylistPageActions(
     private var playJob: Job? = null
     private var completeJob: Job? = null
 
+    /** 播放按钮忙碌态：点播请求在飞时为 true，界面据此转圈并禁用三键（F3）。 */
+    var playBusy by mutableStateOf(false)
+        private set
+
     suspend fun first() { if (isOnline()) attempt { controller.first(playlist()) } }
 
     suspend fun selectionTracks(): List<MusicTrack> {
@@ -50,24 +54,75 @@ internal class PlaylistPageActions(
 
     fun play(track: MusicTrack? = null, shuffle: Boolean = false) {
         playJob?.cancel()
+        completeJob?.cancel()
+        playBusy = true
         playJob = scope.launch {
-            attempt {
-                val online = isOnline()
-                val full = playlistForPlayback(entry.displayed ?: playlist(), online, cachedTrackIds) {
-                    completePlaylistForSelectedTrack({
-                        controller.checkCurrent(playlist(), entry)
-                        entry.displayed ?: playlist()
-                    }, track) {
-                        controller.complete(playlist())
+            try {
+                if (!isOnline()) {
+                    // 离线路径保持原样：只播已完整缓存的歌曲。
+                    val full = playlistForPlayback(entry.displayed ?: playlist(), false, cachedTrackIds) {
+                        completePlaylistForSelectedTrack({
+                            controller.checkCurrent(playlist(), entry)
+                            entry.displayed ?: playlist()
+                        }, track) {
+                            controller.complete(playlist())
+                        }
                     }
+                    val sorted = full.copy(tracks = sortedPlaylistTracks(full.tracks, sort()))
+                    val selected = track?.let { wanted ->
+                        sorted.tracks.firstOrNull { it.id == wanted.id } ?: error("这首歌曲尚未完整缓存")
+                    }
+                    preparePlayback()
+                    if (selected != null) playback.playPlaylistTrack(sorted, selected)
+                    else playback.playPlaylist(sorted, shuffle = shuffle)
+                    return@launch
                 }
-                val sorted = full.copy(tracks = sortedPlaylistTracks(full.tracks, sort()))
-                val selected = if (online) track else track?.let { wanted ->
-                    sorted.tracks.firstOrNull { it.id == wanted.id } ?: error("这首歌曲尚未完整缓存")
+                val displayed = entry.displayed ?: playlist()
+                val trackInDisplayed = track == null ||
+                    displayed.tracks.any { it.id == track.id && it.source == track.source }
+                if (displayed.tracks.isNotEmpty() && trackInDisplayed) {
+                    // 第一页先播：已展示的先响，不再串行等全部页面拉完；全量在后台补齐后并入队列。
+                    val sorted = displayed.copy(tracks = sortedPlaylistTracks(displayed.tracks, sort()))
+                    val selected = track?.let { wanted -> sorted.tracks.first { it.id == wanted.id && it.source == wanted.source } }
+                    preparePlayback()
+                    if (selected != null) playback.playPlaylistTrack(sorted, selected)
+                    else playback.playPlaylist(sorted, shuffle = shuffle)
+                    completeInBackground()
+                } else {
+                    // 还没有任何已展示歌曲（或点的歌不在已展示页里）：先拉第一页再播，之后同样后台补齐。
+                    controller.first(playlist())
+                    val firstDisplayed = entry.displayed ?: playlist()
+                    if (firstDisplayed.tracks.isEmpty()) error("歌单暂时没有可播放的歌曲")
+                    val sorted = firstDisplayed.copy(tracks = sortedPlaylistTracks(firstDisplayed.tracks, sort()))
+                    val selected = track?.let { wanted ->
+                        sorted.tracks.firstOrNull { it.id == wanted.id && it.source == wanted.source }
+                    }
+                    preparePlayback()
+                    if (selected != null) playback.playPlaylistTrack(sorted, selected)
+                    else playback.playPlaylist(sorted, shuffle = shuffle)
+                    completeInBackground()
                 }
-                preparePlayback()
-                if (selected != null) playback.playPlaylistTrack(sorted, selected)
-                else playback.playPlaylist(sorted, shuffle = shuffle)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                entry.error = error.asUserMessage()
+            } finally {
+                playBusy = false
+            }
+        }
+    }
+
+    /** 后台补齐全量并并入播放队列尾部；失败只写 entry.error 提示，不打断已开始的播放。 */
+    private fun completeInBackground() {
+        if (completeJob?.isActive == true) return
+        completeJob = scope.launch {
+            try {
+                val full = controller.complete(playlist())
+                playback.extendPlaylistQueue(sortedPlaylistTracks(full.tracks, sort()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                entry.error = error.asUserMessage()
             }
         }
     }

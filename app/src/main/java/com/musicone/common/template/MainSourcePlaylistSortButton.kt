@@ -31,8 +31,12 @@ internal fun MainSourcePlaylistSortButton(sort: PlaylistSort, onSort: (PlaylistS
     val rotation by animateFloatAsState(
         if (sort == PlaylistSort.ADDED_ASC) 180f else 0f, musicMotion(280), label = "排序方向翻转",
     )
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     FilledIconButton(
-        onClick = { onSort(next) },
+        onClick = {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
+            onSort(next)
+        },
         modifier = Modifier.size(48.dp).semantics {
             contentDescription = "当前${sort.label}，点击切换为${next.label}"
         },

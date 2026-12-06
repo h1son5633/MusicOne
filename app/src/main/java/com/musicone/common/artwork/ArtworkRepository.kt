@@ -32,6 +32,17 @@ internal object ArtworkRepository {
         return synchronized(cache) { cache.get(key) }
     }
 
+    /** 跨尺寸借图：精确尺寸档没有时，借任意已缓存尺寸（取最大的一张）当首帧，精确图随后由 load 换上。 */
+    fun peekAnySize(imageUrl: String?): Bitmap? {
+        val source = imageUrl.normalizedArtworkUrl() ?: return null
+        return synchronized(cache) {
+            cache.snapshot().entries
+                .filter { it.key.endsWith("|$source") }
+                .maxByOrNull { it.value.byteCount }
+                ?.value
+        }
+    }
+
     /** 首次歌单展示只准备已有缓存，不等待网络，也不强制刷新。 */
     suspend fun cached(imageUrl: String?, context: android.content.Context, maxSide: Int = MAX_ARTWORK_SIDE): Bitmap? {
         val source = imageUrl.normalizedArtworkUrl() ?: return null
@@ -152,7 +163,7 @@ internal fun rememberArtworkBitmap(
     val context = LocalContext.current.applicationContext
     val policy = LocalArtworkEntrancePolicy.current
     return produceState(
-        initialValue = ArtworkRepository.peek(imageUrl, maxSide),
+        initialValue = ArtworkRepository.peek(imageUrl, maxSide) ?: ArtworkRepository.peekAnySize(imageUrl),
         key1 = imageUrl.normalizedArtworkUrl(),
         key2 = refreshKey to maxSide,
         key3 = policy.loadingAllowed to policy.cacheOnly,

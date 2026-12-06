@@ -100,6 +100,8 @@ internal fun RecommendationDestination(
             customBackgroundUri = visualState?.backgroundUri ?: playlist.artworkUrl.takeIf { !playlist.isOwned },
             customBackgroundRevision = sourcePlaylistBackgroundRevision + (visualState?.revision ?: 0).toInt(),
             foregroundArgb = visualState?.foregroundArgb,
+            placeholderStartArgb = playlist.artworkStart,
+            placeholderEndArgb = playlist.artworkEnd,
         )
         val sort = rememberPlaylistSortSelection(playlist, accountId, mainLibrary.createdPlaylists)
         val pageActions = rememberPlaylistPageActions(catalog.playlists, paging, playlist, sort.value, viewModel) {

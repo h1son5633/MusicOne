@@ -73,6 +73,9 @@ internal data class SourceBackdropVisual(
     val panelBorder: Color,
     val protectionColor: Color,
     val useDarkForeground: Boolean,
+    /** 背景图未到时的占位渐变（歌单壳自带的 artworkStart/End）：避免先露主题底色造成白闪/黑闪。 */
+    val placeholderStart: Color? = null,
+    val placeholderEnd: Color? = null,
 )
 
 /** 只向需要沉浸背景的页面传递，避免污染设置、搜索等普通页面的字体颜色。 */
@@ -108,6 +111,8 @@ internal fun rememberSourceBackdropVisual(
     customBackgroundUri: String? = null,
     customBackgroundRevision: Int = 0,
     foregroundArgb: Long? = null,
+    placeholderStartArgb: Long? = null,
+    placeholderEndArgb: Long? = null,
 ): SourceBackdropVisual {
     val imageUrl = sourceBackdropImageUri(customBackgroundUri)
     val bitmap by rememberArtworkBitmap(
@@ -127,7 +132,8 @@ internal fun rememberSourceBackdropVisual(
     val foreground by animateColorAsState(targetForeground, musicMotion(420), label = "背景文字对比度")
     val panelColor by animateColorAsState(targetPanel, musicMotion(420), label = "背景卡片对比度")
     val protectionColor by animateColorAsState(targetProtection, musicMotion(420), label = "背景保护层")
-    return remember(bitmap, foreground, panelColor, protectionColor, useDarkForeground) {
+    return remember(bitmap, foreground, panelColor, protectionColor, useDarkForeground,
+        placeholderStartArgb, placeholderEndArgb) {
         SourceBackdropVisual(
             bitmap = bitmap,
             foreground = foreground,
@@ -137,6 +143,8 @@ internal fun rememberSourceBackdropVisual(
             panelBorder = foreground.copy(alpha = .18f),
             protectionColor = if (useDarkForeground) Color.White else Color.Black,
             useDarkForeground = useDarkForeground,
+            placeholderStart = placeholderStartArgb?.let { Color(it) },
+            placeholderEnd = placeholderEndArgb?.let { Color(it) },
         )
     }
 }
@@ -146,7 +154,13 @@ internal fun SourceBackdrop(
     visual: SourceBackdropVisual,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier.background(MaterialTheme.colorScheme.background)) {
+    // 背景图还没到时先铺歌单壳的渐变色，不露主题底色（浅色纯白/深色纯黑都会闪一下）。
+    val placeholderModifier = if (visual.bitmap == null && visual.placeholderStart != null && visual.placeholderEnd != null) {
+        Modifier.background(Brush.verticalGradient(listOf(visual.placeholderStart, visual.placeholderEnd)))
+    } else {
+        Modifier.background(MaterialTheme.colorScheme.background)
+    }
+    Box(modifier.then(placeholderModifier)) {
         Crossfade(
             targetState = visual.bitmap,
             modifier = Modifier.fillMaxSize(),
