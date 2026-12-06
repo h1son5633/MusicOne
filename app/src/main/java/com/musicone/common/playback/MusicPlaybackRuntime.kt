@@ -17,6 +17,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheWriter
 
 class MusicPlaybackRuntime(private val application: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -61,6 +66,8 @@ class MusicPlaybackRuntime(private val application: Application) {
     private var playbackRequestGeneration = 0L
     private var playWhenReadyRequested = false
     private val failureRecovery = PlaybackFailureRecovery()
+    /** 失败阶梯的整首下载层每首歌每次播放只试一次；真正出声后清零（与 failureRecovery.reset 同步）。 */
+    @Volatile private var downloadResumeAttemptedFor: String? = null
     private val playbackPresentation = PlaybackPresentationDelay(
         scope = scope,
         stillStopped = { key ->
@@ -122,29 +129,50 @@ class MusicPlaybackRuntime(private val application: Application) {
             val causeType = generateSequence<Throwable>(error) { it.cause }.last()::class.java.simpleName
             Log.w("MusicPlayback", "Media3 播放失败：errorCode=${error.errorCode}，cause=$causeType")
             val previous = SupplementalPlaybackRequests.resource(track.previewUrl)
-            if (playWhenReadyRequested && failureRecovery.mayRenew(track)) {
-                // 间隔两秒后从断点重新取源续播；期间切歌、暂停都会让这次续播失效。
+            // 阶梯后段：重新取源续播（次数与卡住恢复共用同一本账），用尽再按失败处理。
+            fun renewOrFail() {
+                if (playWhenReadyRequested && failureRecovery.mayRenew(track)) {
+                    // 间隔两秒后从断点重新取源续播；期间切歌、暂停都会让这次续播失效。
+                    val generation = playbackRequestGeneration
+                    val position = currentPlaybackPosition()
+                    scope.launch {
+                        delay(PLAYER_ERROR_RENEW_DELAY_MS)
+                        if (generation != playbackRequestGeneration || !playWhenReadyRequested ||
+                            _state.value.currentTrack?.id != track.id) return@launch
+                        startTrack(track.copy(previewUrl = ""), _state.value.queue, position,
+                            preserveRadio = _state.value.radioActive, recoverFrom = previous?.takeIf { it.sourceResource != null })
+                    }
+                    return
+                }
+                sourcePlaybackSessions.finish(SourcePlaybackSessionEndReason.ERROR, currentPlaybackPosition())
+                // 续播次数用尽后统一跳过，不再按音源声明保留在失败歌曲上。
+                if (recoverUnavailableTrack("播放失败")) return
+                if (track.source.playbackBehavior?.pauseOnFailure == true) {
+                    playWhenReadyRequested = false
+                    playbackSession.whenReady(Player::pause)
+                }
+                _playbackActivity.value = PlaybackActivity(track.id, false)
+                playbackPresentation.transportStopped(playbackPresentationKey(track))
+                _state.update { it.copy(playbackMessage = "播放失败，请稍后重试") }
+            }
+            // 失败阶梯补层（学 Coda）：断流先整首下载到本地再从断点续播，下载不成再走重新取址。
+            if (playWhenReadyRequested && isStreamBreakError(error) && downloadResumeAttemptedFor != track.id) {
+                downloadResumeAttemptedFor = track.id
                 val generation = playbackRequestGeneration
                 val position = currentPlaybackPosition()
+                Log.w("MusicPlayback", "播放断流，先整首下载再从 ${position}ms 续播：《${track.title}》")
                 scope.launch {
-                    delay(PLAYER_ERROR_RENEW_DELAY_MS)
+                    val downloaded = withTimeoutOrNull(DOWNLOAD_RESUME_TIMEOUT_MS) { downloadWholeTrack(track) } == true
                     if (generation != playbackRequestGeneration || !playWhenReadyRequested ||
                         _state.value.currentTrack?.id != track.id) return@launch
-                    startTrack(track.copy(previewUrl = ""), _state.value.queue, position,
-                        preserveRadio = _state.value.radioActive, recoverFrom = previous?.takeIf { it.sourceResource != null })
+                    if (downloaded) {
+                        startTrack(track.copy(previewUrl = ""), _state.value.queue, position,
+                            preserveRadio = _state.value.radioActive, recoverFrom = previous?.takeIf { it.sourceResource != null })
+                    } else renewOrFail()
                 }
                 return
             }
-            sourcePlaybackSessions.finish(SourcePlaybackSessionEndReason.ERROR, currentPlaybackPosition())
-            // 续播次数用尽后统一跳过，不再按音源声明保留在失败歌曲上。
-            if (recoverUnavailableTrack("播放失败")) return
-            if (track.source.playbackBehavior?.pauseOnFailure == true) {
-                playWhenReadyRequested = false
-                playbackSession.whenReady(Player::pause)
-            }
-            _playbackActivity.value = PlaybackActivity(track.id, false)
-            playbackPresentation.transportStopped(playbackPresentationKey(track))
-            _state.update { it.copy(playbackMessage = "播放失败，请稍后重试") }
+            renewOrFail()
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
@@ -164,7 +192,7 @@ class MusicPlaybackRuntime(private val application: Application) {
                 completed = player.playbackState == Player.STATE_ENDED)
             if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
                 PlaybackPipelineDiagnostics.stage(if (player.isPlaying) "开始播放" else "停止推进", playbackRequestGeneration)
-                if (player.isPlaying) { failureRecovery.reset(); reportRecentPlay(track, playbackRequestGeneration) }
+                if (player.isPlaying) { failureRecovery.reset(); downloadResumeAttemptedFor = null; reportRecentPlay(track, playbackRequestGeneration) }
                 else playbackSession.save(_state.value, position)
             }
             val key = playbackPresentationKey(track)
@@ -470,6 +498,19 @@ class MusicPlaybackRuntime(private val application: Application) {
     }
 
     fun playFeedTrack(track: MusicTrack) = playRecommendationTrack(track)
+
+    /**
+     * 「播放全部」首页先行后的后台续页并入：只收与当前队列同属一份完整列表的剩余歌曲，
+     * 不碰正在播的歌与播放状态；当前队列已被用户换成别的列表时整批作废，避免串队列。
+     */
+    fun extendPlaylistQueue(completeTracks: List<MusicTrack>) {
+        val snapshot = _state.value
+        if (snapshot.queue.isEmpty() || completeTracks.isEmpty()) return
+        val completeIds = completeTracks.mapTo(hashSetOf()) { it.id }
+        if (snapshot.currentTrack?.id !in completeIds) return
+        if (snapshot.queue.any { it.id !in completeIds }) return
+        enqueueTracks(completeTracks, playNext = false)
+    }
 
     fun playPlaylist(playlist: MusicPlaylist, shuffle: Boolean = false) {
         if (playlist.tracks.isNotEmpty() && playlist.tracks.none(::queueTrackSourceAvailable)) {
@@ -926,6 +967,106 @@ class MusicPlaybackRuntime(private val application: Application) {
                     qualityLoading = false, lyricLoadState = LyricLoadState.UNAVAILABLE,
                     qualityChanging = false, playbackMessage = event.message) }
             }
+        }
+    }
+
+    /** 是否属于断流类错误（网络/CDN 供数中断），区别于音源拒绝、解码失败等。 */
+    private fun isStreamBreakError(error: PlaybackException): Boolean = error.errorCode in setOf(
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+    )
+
+    /**
+     * 失败阶梯的整首下载层：把整首歌下进播放缓存（复用缓存下载的同一套零件与同一把缓存键），
+     * 下完且完整校验通过才算成功；本地文件、离线已购、试听和配额拦住的直接放弃这一层。
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private suspend fun downloadWholeTrack(track: MusicTrack): Boolean {
+        if (track.source == MusicSource.LOCAL || offlinePlaybackKey(track.previewUrl) != null) return false
+        val disk = MusicDiskCache.get(application)
+        if (disk.blockReason(track) != null) return false
+        return runCatching {
+            val resolver = PlatformPlaybackResolver(application, PlaybackRequestOrigin.PLAYBACK)
+            val preferred = PlaybackQualityPreferences(application).read(track.source)
+            val resolved = resolver.resolvePreferred(track, preferred)
+            if (resolved.source.trial) return@runCatching false
+            val offline = OfflineMusicStore(application)
+            val key = playbackCacheKey(application, resolved.track)
+            val upstream = DefaultDataSource.Factory(application,
+                TwinHostFallbackDataSource.Factory(DefaultHttpDataSource.Factory()
+                    .setDefaultRequestProperties(mapOf("User-Agent" to PlatformHttp.DEFAULT_USER_AGENT))
+                    .setConnectTimeoutMs(15_000).setReadTimeoutMs(30_000)))
+            val dataSource = disk.streamingFactory(upstream, strict = true).createDataSource()
+            val spec = cacheDownloadSpec(resolved.source, upstream, disk.audio, key) { write -> write() }
+            CacheWriter(dataSource, spec, null, null).cache()
+            if (resolved.source.verificationPending) {
+                val duration = cachedAudioDuration(disk.audio, key, cacheDownloadUrl(resolved.source))
+                val full = duration != null && mediaDurationMatches(duration, track.durationMs)
+                offline.verify(key, full)
+                if (!full) return@runCatching false
+            }
+            offline.complete(key)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 卡住检测上报的升级恢复（主线程）：停掉播放器、丢弃这首边播边存的缓存（可能已写坏，否则切回来还会卡），
+     * 再从断点重新取源续播；次数与播放器报错续源共用同一本账（PlaybackFailureRecovery.mayRenew），
+     * 用完按播放失败处理——不另设一条并行恢复路（融合口径，2026-12-06）。
+     */
+    internal fun recoverStuckPlayback(mediaId: String, reason: String) {
+        val track = _state.value.currentTrack ?: return
+        if (track.id != mediaId || !playWhenReadyRequested || !playerMatchesCurrentTrack() ||
+            trackLoader.isResolving || rapidTrackSwitch.presentation.value != null) return
+        val position = currentPlaybackPosition()
+        sourcePlaybackSessions.pause(position)
+        if (!failureRecovery.mayRenew(track)) {
+            // 续源账用完不直接判死：先走失败阶梯最后一层——整首下载后从断点续播，再不行才按播放失败处理。
+            if (downloadResumeAttemptedFor != track.id) {
+                downloadResumeAttemptedFor = track.id
+                val previous = SupplementalPlaybackRequests.resource(track.previewUrl)
+                val generation = playbackRequestGeneration
+                PlaybackDiagnosticsFile.append(STUCK_RECOVERY_TAG,
+                    "《${track.title}》重新取源次数用完（$reason），改走整首下载续播", Log.WARN)
+                playbackSession.whenReady(Player::stop)
+                scope.launch {
+                    val downloaded = withTimeoutOrNull(DOWNLOAD_RESUME_TIMEOUT_MS) { downloadWholeTrack(track) } == true
+                    if (generation != playbackRequestGeneration || !playWhenReadyRequested ||
+                        _state.value.currentTrack?.id != track.id) return@launch
+                    if (downloaded) {
+                        startTrack(track.copy(previewUrl = ""), _state.value.queue, position,
+                            preserveRadio = _state.value.radioActive, recoverFrom = previous?.takeIf { it.sourceResource != null })
+                    } else {
+                        sourcePlaybackSessions.finish(SourcePlaybackSessionEndReason.ERROR, position)
+                        recoverUnavailableTrack("播放卡住")
+                    }
+                }
+                return
+            }
+            PlaybackDiagnosticsFile.append(STUCK_RECOVERY_TAG,
+                "《${track.title}》重新取源次数用完后仍卡住（$reason），按播放失败处理", Log.WARN)
+            sourcePlaybackSessions.finish(SourcePlaybackSessionEndReason.ERROR, position)
+            recoverUnavailableTrack("播放卡住")
+            return
+        }
+        val cacheKey = stuckRecoveryCacheKey(track, playbackSession.player?.currentMediaItem)
+        PlaybackDiagnosticsFile.append(STUCK_RECOVERY_TAG, "《${track.title}》$reason：停播" +
+            (if (cacheKey != null) "、丢弃本首缓存" else "") + "后从 ${position}ms 重新取源", Log.WARN)
+        val previous = SupplementalPlaybackRequests.resource(track.previewUrl)
+        val generation = playbackRequestGeneration
+        // 停播让读取方关流，缓存才能删；播放意图保持不变
+        playbackSession.whenReady(Player::stop)
+        scope.launch {
+            if (cacheKey != null) withContext(Dispatchers.IO) { MusicDiskCache.available()?.removeAudio(cacheKey) }
+            if (generation != playbackRequestGeneration || !playWhenReadyRequested ||
+                _state.value.currentTrack?.id != track.id) return@launch
+            startTrack(track.copy(previewUrl = ""), _state.value.queue, position,
+                preserveRadio = _state.value.radioActive, recoverFrom = previous?.takeIf { it.sourceResource != null })
         }
     }
 

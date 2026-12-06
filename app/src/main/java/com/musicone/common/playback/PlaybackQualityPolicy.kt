@@ -3,12 +3,14 @@ package com.musicone
 /** 后台音质探测、票据有效期与预加载调度的纯策略，便于单测覆盖。 */
 
 internal const val PLAYBACK_PRELOAD_PROBE_COUNT = 5
-internal const val PLAYBACK_PRELOAD_DOWNLOAD_COUNT = 2
+internal const val PLAYBACK_PRELOAD_DOWNLOAD_COUNT = 3
 internal const val PLAYBACK_PRELOAD_PAUSED_DOWNLOAD_COUNT = 3
 internal const val PLAYBACK_PRELOAD_NEXT_PROBE_DELAY_MS = 0L
 internal const val PLAYBACK_PRELOAD_NEXT_DOWNLOAD_DELAY_MS = 280L
 internal const val PLAYBACK_PRELOAD_SECOND_PROBE_DELAY_MS = 2_000L
 internal const val PLAYBACK_PRELOAD_SECOND_DOWNLOAD_DELAY_MS = 2_000L
+internal const val PLAYBACK_PRELOAD_THIRD_DOWNLOAD_DELAY_MS = 5_000L
+internal const val PLAYBACK_PRELOAD_THIRD_DOWNLOAD_DELAY_CONSERVATIVE_MS = 20_000L
 internal const val PLAYBACK_PRELOAD_THIRD_PROBE_DELAY_MS = 5_000L
 internal const val PLAYBACK_PRELOAD_PROBE_GAP_MS = 1_500L
 internal const val PLAYBACK_PRELOAD_LOW_BUFFER_MS = 3_000L
@@ -33,12 +35,13 @@ internal fun playbackProbeDelayMs(index: Int): Long = when {
     else -> PLAYBACK_PRELOAD_THIRD_PROBE_DELAY_MS + (index - 2) * PLAYBACK_PRELOAD_PROBE_GAP_MS
 }
 
-/** 播放时下载前两首；暂停时立即准备前三首，不等待播放计时或缓冲阈值。 */
+/** 播放时下载前三首（第三首晚些起步、弱网保守模式再推迟）；暂停时立即准备前三首，不等待播放计时或缓冲阈值。 */
 internal fun playbackDownloadDelayMs(index: Int, conservative: Boolean = false, paused: Boolean = false): Long? = when {
     paused -> if (index in 0 until PLAYBACK_PRELOAD_PAUSED_DOWNLOAD_COUNT) 0L else null
     else -> when (index) {
         0 -> if (conservative) 3_000L else PLAYBACK_PRELOAD_NEXT_DOWNLOAD_DELAY_MS
         1 -> if (conservative) 10_000L else PLAYBACK_PRELOAD_SECOND_DOWNLOAD_DELAY_MS
+        2 -> if (conservative) PLAYBACK_PRELOAD_THIRD_DOWNLOAD_DELAY_CONSERVATIVE_MS else PLAYBACK_PRELOAD_THIRD_DOWNLOAD_DELAY_MS
         else -> null
     }
 }

@@ -30,9 +30,9 @@ internal fun nextPlaybackPreloadTracks(state: MusicOneUiState, sources: Set<Musi
     return targets
 }
 
-/** 按实际码率估算二十秒并留文件头余量；短文件和完整缓存不重复下载。 */
+/** 按实际码率估算整首并留文件头余量（学 Coda 的整首预取）；时长未知时先按六十秒起步。完整缓存不重复下载。 */
 internal fun playbackPreloadBytes(bitRate: Int, durationMs: Long = 0L): Long {
-    val milliseconds = if (durationMs > 0L) minOf(20_000L, durationMs) else 20_000L
+    val milliseconds = if (durationMs > 0L) durationMs else 60_000L
     return bitRate.coerceAtLeast(128_000).toLong() * milliseconds / 8_000L + 128 * 1024L
 }
 

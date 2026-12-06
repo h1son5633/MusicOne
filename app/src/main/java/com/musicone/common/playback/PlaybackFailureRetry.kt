@@ -27,6 +27,9 @@ internal const val PLAYBACK_CONSECUTIVE_FAILURE_LIMIT = 3
 internal const val PLAYER_ERROR_RENEW_LIMIT = 2
 internal const val PLAYER_ERROR_RENEW_DELAY_MS = 2_000L
 
+/** 失败阶梯整首下载层的总时限：弱网下整首歌下载慢，超时就放弃这一层、回阶梯继续。 */
+internal const val DOWNLOAD_RESUME_TIMEOUT_MS = 90_000L
+
 /** 单次尝试超过时限；与普通失败区分，便于提示“加载超时”。 */
 internal class PlaybackResolveTimeoutException : Exception("音源加载超时")
 

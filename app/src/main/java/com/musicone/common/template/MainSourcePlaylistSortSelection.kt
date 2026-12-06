@@ -53,3 +53,12 @@ internal fun rememberSortedPlaylistPlay(accountId: String?, play: (MusicPlaylist
     val currentPlay by rememberUpdatedState(play)
     return remember(context) { { playlist -> currentPlay(playlist.sortedForPlayback(context, currentAccount)) } }
 }
+
+/** 播放全部的续页并入：与开播同一套排序口径，交出完整列表的歌曲序列，由播放侧按 id 去重保序追加。 */
+@Composable
+internal fun rememberSortedPlaylistExtend(accountId: String?, extend: (List<MusicTrack>) -> Unit): (MusicPlaylist) -> Unit {
+    val context = LocalContext.current.applicationContext
+    val currentAccount by rememberUpdatedState(accountId)
+    val currentExtend by rememberUpdatedState(extend)
+    return remember(context) { { playlist -> currentExtend(playlist.sortedForPlayback(context, currentAccount).tracks) } }
+}

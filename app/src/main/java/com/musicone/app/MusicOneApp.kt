@@ -75,6 +75,7 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
         (globalSourceBackground ||
             navigation.page == MusicOnePage.MY && platformState.sessionStatus == SessionStatus.CONNECTED)
     val playSortedPlaylist = rememberSortedPlaylistPlay(platformState.account?.userId, viewModel::playPlaylist)
+    val extendSortedPlaylist = rememberSortedPlaylistExtend(platformState.account?.userId, viewModel::extendPlaylistQueue)
     val recommendationNavigation = rememberRecommendationNavigation()
     com.musicone.sourceintegration.SourceCollectionUiHost(recommendationNavigation)
     val settingsNavigation = rememberSettingsNavigation()
@@ -303,7 +304,7 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
                                         },
                                         onOpenLoadedPlaylist = recommendationNavigation::open,
                                         onPlayRecommendation = { playlist ->
-                                            catalogViewModel.loadPlaylist(playlist, playSortedPlaylist)
+                                            catalogViewModel.loadPlaylist(playlist, playSortedPlaylist, extendSortedPlaylist)
                                         },
                                         onRefreshRecommendations = catalogViewModel::refreshRecommendations,
                                         onRefreshRecommendedTracks = catalogViewModel::refreshRecommendedTracks,
@@ -319,7 +320,7 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
                                         mainLibraryViewModel::refresh,
                                         { playlist ->
                                             if (playlist.isManagedLibrary) playSortedPlaylist(playlist)
-                                            else catalogViewModel.loadPlaylist(playlist, playSortedPlaylist)
+                                            else catalogViewModel.loadPlaylist(playlist, playSortedPlaylist, extendSortedPlaylist)
                                         },
                                     )
                                 }

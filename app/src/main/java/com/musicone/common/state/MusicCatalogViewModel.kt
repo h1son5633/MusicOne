@@ -82,14 +82,28 @@ internal class MusicCatalogViewModel(application: Application) : AndroidViewMode
         _state.update { it.copy(librarySettled = true) }
     }
 
-    fun loadPlaylist(playlist: MusicPlaylist, onLoaded: (MusicPlaylist) -> Unit) {
+    /**
+     * 播放全部：不传 [onRestLoaded] 时等全部页拉完才回调（旧行为）。
+     * 传了则第一页到手立即回调开播，其余页在后台续拉，拉全后经 [onRestLoaded] 并入队列；
+     * 期间再次调用本函数（切歌单）会取消未完成的续拉。续拉失败不打断已开始的播放，只记提示。
+     */
+    fun loadPlaylist(playlist: MusicPlaylist, onLoaded: (MusicPlaylist) -> Unit,
+        onRestLoaded: ((MusicPlaylist) -> Unit)? = null) {
         playlistLoadJob?.cancel()
         playlistLoadJob = viewModelScope.launch {
             _state.update { it.copy(loadingPlaylistId = playlist.id, actionMessage = null) }
             try {
-                val detail = playlists.complete(playlist)
-                _state.update { it.copy(loadingPlaylistId = null) }
-                onLoaded(detail)
+                if (onRestLoaded == null) {
+                    val detail = playlists.complete(playlist)
+                    _state.update { it.copy(loadingPlaylistId = null) }
+                    onLoaded(detail)
+                } else {
+                    val firstPage = playlists.first(playlist)
+                    _state.update { it.copy(loadingPlaylistId = null) }
+                    onLoaded(firstPage)
+                    val detail = playlists.complete(playlist)
+                    if (detail.tracks.size > firstPage.tracks.size) onRestLoaded(detail)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {

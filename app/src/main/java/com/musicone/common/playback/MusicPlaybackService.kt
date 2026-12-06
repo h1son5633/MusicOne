@@ -27,6 +27,7 @@ class MusicPlaybackService : MediaSessionService() {
     private var audioFocusCoordinator: PlaybackAudioFocusCoordinator? = null
     private var routingProvider: RoutingAudioTrackProvider? = null
     private var runtime: MusicPlaybackRuntime? = null
+    private var stallWatchdog: PlaybackStallWatchdog? = null
     private var notificationDiagnostics: SystemMediaNotificationDiagnostics? = null
     // 小米超级岛歌词已停用：实测无法使用，澎湃系统按白名单准入，未入白名单的应用不会显示。
     // private var hyperOsLyrics: HyperOsLyricsCoordinator? = null
@@ -56,14 +57,15 @@ class MusicPlaybackService : MediaSessionService() {
         LgHiResPreferences.initialize(this)
         DevicePlaybackOptions.initialize(this)
         val preloadBandwidth = PlaybackPreloadBandwidth()
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        // 外包一层 CDN 孪生主机容灾：网易云 *.music.126.net 的 mN/mNc 互为备份入口，打开失败自动换另一个。
+        val httpDataSourceFactory = TwinHostFallbackDataSource.Factory(DefaultHttpDataSource.Factory()
             // Media3 默认连接/读取超时均为 8 秒，移动网络下 CDN 供数短暂卡顿即触发读取超时、
             // 播放中断（错误恢复有时自动续播、有时停住）。放宽到连接 15 秒 / 读取 30 秒，
             // 与本应用 API 客户端的 12s/25s 同量级，只影响容错，不改变请求内容。
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
             // 工厂专用 UA 会覆盖 DataSpec 的请求头；默认属性允许补充音源携带自己的 UA。
-            .setDefaultRequestProperties(mapOf("User-Agent" to PlatformHttp.DEFAULT_USER_AGENT))
+            .setDefaultRequestProperties(mapOf("User-Agent" to PlatformHttp.DEFAULT_USER_AGENT)))
         val upstreamDataSourceFactory = SupplementalPlaybackRequests.factory(
             MusicDiskCache.get(this).factory(DefaultDataSource.Factory(this,
                 playbackPreloadNetworkFactory(httpDataSourceFactory, preloadBandwidth))),
@@ -78,9 +80,10 @@ class MusicPlaybackService : MediaSessionService() {
         val renderersFactory = HiResCompatibleRenderersFactory(this)
         routingProvider = renderersFactory.routingProvider
         // 默认缓冲（50 秒上限）在移动网络抖动下容易见底、频繁重缓冲。改为音乐流媒体参数：
-        // 目标缓冲 60–120 秒抗抖动；起播仍只需 2.5 秒、重缓冲后 5 秒恢复，不拖慢切歌起播。
+        // 目标缓冲 60–120 秒抗抖动；起播门槛降到 1 秒、重缓冲后 2.5 秒恢复（学 Coda 的低起播门槛），
+        // 起播体感更快，弱网下靠 60 秒目标缓冲兜底。
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(60_000, 120_000, 2_500, 5_000)
+            .setBufferDurationsMs(60_000, 120_000, 1_000, 2_500)
             .build()
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(loadControl)
@@ -101,6 +104,10 @@ class MusicPlaybackService : MediaSessionService() {
         exoPlayer = player
         audioFocusCoordinator = PlaybackAudioFocusCoordinator(player).also { it.start() }
         player.addListener(PlaybackServiceDiagnostics { isPlaybackOngoing })
+        PlaybackDiagnosticsFile.init(this)
+        // 静默卡死看门狗：只做检测触发，升级恢复走 Runtime 的失败阶梯（融合口径）。
+        stallWatchdog = PlaybackStallWatchdog(player, onStuck = { id, reason -> runtime?.recoverStuckPlayback(id, reason) })
+            .also { it.start() }
         val playback = MusicPlaybackRuntimeOwner.acquire(application, this)
         runtime = playback
         detailsLoader = PlaybackDetailsLoader(this, player).also(player::addListener)
@@ -181,6 +188,8 @@ class MusicPlaybackService : MediaSessionService() {
         detailsLoader?.release()
         audioFocusCoordinator?.release()
         audioFocusCoordinator = null
+        stallWatchdog?.release()
+        stallWatchdog = null
         timerHandler.removeCallbacks(timerTick)
         usbAudioCoordinator?.release()
         usbAudioCoordinator = null
