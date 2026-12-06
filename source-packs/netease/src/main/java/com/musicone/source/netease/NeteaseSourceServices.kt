@@ -72,7 +72,10 @@ internal class NeteaseSourceServices(private val state: () -> NeteasePackageStat
     }
     override suspend fun detail(collection: SourceCollection): SourceCollection = read { owner, cookie, account ->
         val netease = collection.toNetease()
-        val playlist = owner.cachedFirstPage(netease)?.playlist ?: owner.api.playlistShell(netease, cookie)
+        // 壳与第一页同源：缓存没有就直接拉第一页并回填缓存，不再单独发一次 playlistShell 请求（壳请求去重）。
+        val playlist = owner.cachedFirstPage(netease)?.playlist
+            ?: owner.api.playlistPage(netease, cookie, account?.hasVipAccess == true, null)
+                .also { owner.storeFirstPage(netease, it) }.playlist
         playlist.toCollection(account?.userId)
     }
     override suspend fun tracks(collection: SourceCollection, request: SourceCursorRequest): SourcePage<SourceTrackDetails> = read { owner, cookie, account ->
