@@ -288,6 +288,61 @@ internal class NeteaseApiClient(
     }
 
     /**
+     * NCBL 播放日志上报（移植 Coda 的 clientlog 上传协议，见 NeteasePlaybackLog）：
+     * 返回 true 当且仅当服务器回执 data.successfiles 包含本次文件名——HTTP 200 不算入账凭证。
+     * 只有连接类失败（域名解析/连接/TLS 握手，请求未达服务器）才换官方备用域名重试一次；
+     * 收到任何回执（含拒绝）都不重试，避免重复日志。
+     */
+    fun uploadPlaybackLogNcbl(
+        cookie: String,
+        song: NeteasePlaybackLog.Song,
+        event: NeteasePlaybackLog.Event,
+        seconds: Long,
+        completed: Boolean,
+    ): Boolean {
+        if (cookie.isBlank()) return false
+        val upload = NeteasePlaybackLog.buildUpload(
+            song, event, seconds.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), completed,
+            cookie.cookieValues(), deviceId(),
+        )
+        val response = try {
+            postNcblMultipart(NCBL_UPLOAD_URL, upload)
+        } catch (error: Exception) {
+            if (!error.isNcblConnectionFailure()) throw error
+            postNcblMultipart(NCBL_UPLOAD_FALLBACK_URL, upload)
+        }
+        val files = response.optJSONObject("data")?.optJSONArray("successfiles") ?: return false
+        return (0 until files.length()).any { files.optString(it) == upload.filename }
+    }
+
+    private fun Exception.isNcblConnectionFailure(): Boolean =
+        this is java.net.UnknownHostException || this is java.net.ConnectException ||
+            this is javax.net.ssl.SSLException
+
+    private fun postNcblMultipart(url: String, upload: NeteasePlaybackLog.Upload): JSONObject {
+        val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", upload.contentType)
+            connection.setRequestProperty("Referer", "https://music.163.com/di")
+            connection.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.35")
+            connection.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.8")
+            connection.setRequestProperty("Cookie", upload.cookieHeader)
+            connection.outputStream.use { it.write(upload.body) }
+            val status = connection.responseCode
+            val raw = (if (status in 200..299) connection.inputStream else connection.errorStream)
+                ?.use { it.readBytes() } ?: ByteArray(0)
+            return runCatching { JSONObject(String(raw, StandardCharsets.UTF_8)) }.getOrDefault(JSONObject())
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
      * 播放日志走 EAPI + clientlog 域名 + macOS 客户端身份（与 X-Music 逐项核对，2026-11-27）：
      * 日志接口只认客户端通道，网页 weapi 通道会返回成功但不入账；X-Music 的身份表注明
      * 播放日志只认 macOS 档案。其 header 以 JSON 字符串进载荷、Cookie 剔除用户身份字段后
@@ -512,6 +567,8 @@ internal class NeteaseApiClient(
         private const val PLAYBACK_EAPI = "https://interface3.music.163.com/eapi/song/enhance/player/url/v1"
         private const val LIKE_EAPI = "https://interface3.music.163.com/eapi/song/like"
         private const val RECENT_SONGS_EAPI = "https://interface.music.163.com/eapi/play-record/song/list"
+        private const val NCBL_UPLOAD_URL = "https://clientlog3.music.163.com/api/clientlog/encrypt/upload?multiupload=true"
+        private const val NCBL_UPLOAD_FALLBACK_URL = "https://music.163.com/api/clientlog/encrypt/upload?multiupload=true"
         private const val CREATE_PLAYLIST_EAPI = "https://music.163.com/eapi/playlist/create"
         private const val WEBLOG_EAPI = "https://clientlog.music.163.com/eapi/feedback/weblog"
         private const val LYRIC_API = "https://music.163.com/api/song/lyric"

@@ -22,10 +22,12 @@ internal fun syncDiagText(time: String, action: String, playedSeconds: Long, res
 /**
  * 播放会话结算：宿主串行交付会话事件，这里做三件事——
  * 1) 把真实收听时长按增量记进本地账本（今日/本周/累计展示）；
- * 2) 每首歌开始播放时记进本地最近播放；若「同步最近播放」开着，再经 EAPI/clientlog
- *    通道发一条 startplay 日志，让它进官方客户端的最近播放；
+ * 2) 每首歌开始播放时记进本地最近播放；若「同步最近播放」开着，再经 NCBL 客户端
+ *    日志通道发一条 _plv 开始日志，让它进官方客户端的最近播放；
  * 3) 会话结束（播完、切歌、停止）时结算：听够门槛（时长一半与 30 秒取小）就经同一
- *    通道发一条 play 日志，秒数是整段会话的真实累计收听时长，给听歌排行计数。
+ *    通道发一条 _pld 完成日志，秒数是整段会话的真实累计收听时长，给听歌排行计数；
+ *    上报后还要查官方最近播放对账，确认出现才算入账（旧 weblog 通道已证请求成功也不入账，
+ *    startPlayLog/scrobble 保留在 ApiClient 里仅作对照，不再调用）。
  *    发送时机与秒数口径与 X-Music 一致（结束/切走时发全量秒数，不在门槛点抢发）。
  * 两条日志各自一个开关（netease_settings），每次尝试（含被开关/登录门跳过）都在
  * 设置页留一行诊断（时间、类型、累计秒数、结果或跳过原因），不含任何凭据。
@@ -158,8 +160,12 @@ internal class NeteaseListenReporter(
         }
         session.startLogged = true
         try {
-            withContext(Dispatchers.IO) { owner.api.startPlayLog(cookie, session.remoteId) }
-            recordDiag(owner, KEY_STATUS_RECENT, "startplay", seconds, "请求成功")
+            val received = withContext(Dispatchers.IO) {
+                owner.api.uploadPlaybackLogNcbl(cookie, session.ncblSong(),
+                    NeteasePlaybackLog.Event.START, 0, completed = false)
+            }
+            recordDiag(owner, KEY_STATUS_RECENT, "startplay", seconds,
+                if (received) "已上报（NCBL 接收确认）" else "已上报，服务器未确认接收")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -191,9 +197,15 @@ internal class NeteaseListenReporter(
         // 先占位再上报：上报失败也不重复打卡，避免异常节奏触发风控。
         session.playLogged = true
         try {
-            withContext(Dispatchers.IO) { owner.api.scrobble(cookie, session.remoteId, seconds) }
-            // 请求成功 ≠ 入账：先写「待对账确认」，随后查官方最近播放对账再定性（见 scheduleReconciliation）。
-            recordDiag(owner, KEY_STATUS_RECORD, "play", seconds, "请求成功，待对账确认")
+            val completed = session.durationMs > 0 &&
+                session.playedMs >= session.durationMs - NCBL_COMPLETED_SLACK_MS
+            val received = withContext(Dispatchers.IO) {
+                owner.api.uploadPlaybackLogNcbl(cookie, session.ncblSong(),
+                    NeteasePlaybackLog.Event.FINISH, seconds, completed)
+            }
+            // 接收确认 ≠ 入账：先写「待对账确认」，随后查官方最近播放对账再定性（见 scheduleReconciliation）。
+            recordDiag(owner, KEY_STATUS_RECORD, "play", seconds,
+                if (received) "已上报（NCBL 接收确认），待对账确认" else "已上报，服务器未确认接收，待对账确认")
             scheduleReconciliation(owner, session, seconds)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -202,6 +214,15 @@ internal class NeteaseListenReporter(
                 "请求失败：${error.message.orEmpty().take(60)}")
         }
     }
+
+    /** NCBL 记录的歌曲信息：来源 id 与 fee 从播放会话拿不到，按协议约定填 0，不伪造。 */
+    private fun Session.ncblSong() = NeteasePlaybackLog.Song(
+        id = remoteId.toLongOrNull() ?: 0,
+        sourceId = 0,
+        durationSec = (durationMs / 1000).coerceIn(0, Int.MAX_VALUE.toLong()).toInt(),
+        quality = null,
+        fee = 0,
+    )
 
     private var reconcileJob: kotlinx.coroutines.Job? = null
 
@@ -240,6 +261,8 @@ internal class NeteaseListenReporter(
 
     private companion object {
         const val SETTLE_STEP_MS = 30_000L
+        /** NCBL finish 的 completed 判定：播到距结尾 1.5 秒内算播完（playend），否则 interrupt。 */
+        const val NCBL_COMPLETED_SLACK_MS = 1_500L
         /** 对账轮询间隔（增量）：累计约 3s / 12s / 30s / 75s / 135s 后各查一次。 */
         val RECONCILE_DELAYS_MS = longArrayOf(3_000L, 9_000L, 18_000L, 45_000L, 60_000L)
         const val RECONCILE_TOLERANCE_MS = 120_000L
