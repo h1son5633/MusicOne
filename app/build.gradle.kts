@@ -109,6 +109,11 @@ android {
         buildConfigField("boolean", "MUSICONE_RESIDENT_LYRIC_REFRESH", musiconeResidentLyricRefresh.toString())
         versionCode = 6
         versionName = "0.4.0-鲜花饼"
+        // 只打包 arm64-v8a 原生库（用户设备均为 arm64）：删 x86_64/x86/armeabi-v7a，省约 3.4 MB。
+        // 该包不再能装到 x86 模拟器与 32 位老设备上（用户 2026-12-06 拍板）。
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
         manifestPlaceholders["musiconeTrace"] = musiconeTrace.toString()
         vectorDrawables.useSupportLibrary = true
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
