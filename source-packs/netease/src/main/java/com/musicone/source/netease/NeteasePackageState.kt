@@ -112,8 +112,7 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
     }
     val homeShelfPlaylists: List<NeteasePlaylist>
         get() {
-            val observed = shelfRevision // 读一次让增删触发重组
-            if (observed < 0) return emptyList()
+            @Suppress("UNUSED_VARIABLE") val observed = shelfRevision // 读一次让增删触发重组
             val byId = library.value.associateBy { it.id }
             return shelfIds().mapNotNull { byId[it] }
         }
