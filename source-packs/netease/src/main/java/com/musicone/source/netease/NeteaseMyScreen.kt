@@ -432,7 +432,7 @@ private fun NeteasePlaylistRow(
             Modifier.fillMaxWidth().padding(9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val artwork by rememberArtworkBitmap(playlist.artworkUrl)
+            val artwork by rememberArtworkBitmap(playlist.artworkUrl, maxSide = 256)
             PlaylistSyncedArtwork(
                 bitmap = artwork,
                 awaitingArtwork = playlist.artworkUrl?.isNotBlank() == true && artwork == null,

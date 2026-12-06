@@ -91,7 +91,7 @@ private fun readArtworkDisk(dir: File, name: String, maxSide: Int): Bitmap? {
 }
 
 /** 安全写入：先写临时文件再原子改名，下载/写入中断只留下临时文件，不产生半截缓存。 */
-private fun writeArtworkDisk(dir: File, name: String, bytes: ByteArray) {
+private fun writeArtworkDisk(context: Context, dir: File, name: String, bytes: ByteArray) {
     runCatching {
         val tmp = File(dir, "$name.tmp-${System.nanoTime()}")
         try {
@@ -101,8 +101,25 @@ private fun writeArtworkDisk(dir: File, name: String, bytes: ByteArray) {
             tmp.delete()
             throw t
         }
+        markArtworkDownloaded(context, name)
         trimArtworkDisk(dir, protect = name)
     }
+}
+
+/** 封面新鲜期：超过后旧图先顶上显示、后台回源换新（学 Coda 的 stale 先行），不让用户等网络。 */
+private const val ARTWORK_TTL_MS = 30L * 24 * 60 * 60 * 1000
+
+/** 跨尺寸借图时探测的标准尺寸档（与各调用点传入的 maxSide 对齐）。 */
+private val ARTWORK_SIZE_TIERS = listOf(1024, 768, 640, 512, 384, 256, 192, 128, 96, 48)
+
+/** 下载时间单独记 prefs：磁盘文件 mtime 被 LRU 当最后访问时间用，不能兼作新鲜度判断。 */
+private fun artworkDownloadedAt(context: Context, name: String, file: File): Long =
+    context.getSharedPreferences("netease_artwork_meta", Context.MODE_PRIVATE)
+        .getLong(name, 0L).takeIf { it > 0 } ?: file.lastModified()
+
+private fun markArtworkDownloaded(context: Context, name: String) {
+    context.getSharedPreferences("netease_artwork_meta", Context.MODE_PRIVATE)
+        .edit().putLong(name, System.currentTimeMillis()).apply()
 }
 
 /** 超过上限时按最后访问时间从旧到新淘汰；正在读的文件与刚写入的文件不删。 */
@@ -118,6 +135,57 @@ private fun trimArtworkDisk(dir: File, protect: String) {
     }
 }
 
+/** 后台回源任务（过期换新 / 跨尺寸补精确图）：与主加载分离，图已显示后可再 await 换上新图。 */
+private val artworkRefreshes = ConcurrentHashMap<String, Deferred<Bitmap?>>()
+
+private fun requestArtworkRefresh(appContext: Context, url: String, refreshKey: Int?, maxSide: Int, key: String) {
+    synchronized(artworkLock) {
+        if (artworkRefreshes.containsKey(key) || artworkInFlight.containsKey(key)) return
+        val deferred = artworkScope.async {
+            runCatchingCancellable { downloadArtwork(appContext, url, refreshKey, maxSide, key) }.getOrNull()
+        }
+        artworkRefreshes[key] = deferred
+        deferred.invokeOnCompletion {
+            synchronized(artworkLock) { if (artworkRefreshes[key] === deferred) artworkRefreshes.remove(key) }
+        }
+    }
+}
+
+/** 网络/本地取字节→落盘→解码→进内存缓存；主加载与后台回源共用。 */
+private suspend fun downloadArtwork(appContext: Context, url: String, refreshKey: Int?, maxSide: Int, key: String): Bitmap? {
+    val dir = artworkDiskDir(appContext)
+    val name = artworkDiskName(key)
+    val bytes = if (url.startsWith("http")) {
+        val connection = URI.create(url.asNeteaseHttpsUrl().neteaseThumbnail(maxSide)).toURL().openConnection() as HttpURLConnection
+        try { connection.connectTimeout = 12_000; connection.readTimeout = 25_000; connection.inputStream.use { it.readBytes() } }
+        finally { connection.disconnect() }
+    } else appContext.contentResolver.openInputStream(Uri.parse(url))?.use { it.readBytes() } ?: return null
+    writeArtworkDisk(appContext, dir, name, bytes)
+    return decodeArtwork(bytes, maxSide)?.also { images.put(key, it) }
+}
+
+/** 精确尺寸未命中时，从磁盘借其他尺寸档的缓存解码当 preview（学 Coda 的跨尺寸借图）。 */
+private fun readAnySizeArtworkDisk(appContext: Context, url: String, refreshKey: Int?, maxSide: Int): Bitmap? {
+    val dir = artworkDiskDir(appContext)
+    for (tier in ARTWORK_SIZE_TIERS) {
+        if (tier == maxSide) continue
+        readArtworkDisk(dir, artworkDiskName("$url|$refreshKey|$tier"), maxSide)?.let { return it }
+    }
+    return null
+}
+
+/** 同步探内存缓存：组合期直接命中就零闪烁（学 Coda 的 peek 先行）。 */
+internal fun peekArtworkBitmap(url: String?, refreshKey: Int?, maxSide: Int): Bitmap? {
+    if (url.isNullOrBlank()) return null
+    return images.get("$url|$refreshKey|$maxSide")
+}
+
+internal fun peekAnyArtworkBitmap(url: String?, refreshKey: Int?): Bitmap? {
+    if (url.isNullOrBlank()) return null
+    for (tier in ARTWORK_SIZE_TIERS) images.get("$url|$refreshKey|$tier")?.let { return it }
+    return null
+}
+
 private suspend fun loadArtworkBitmap(appContext: Context, url: String, refreshKey: Int?, maxSide: Int): Bitmap? {
     val key = "$url|$refreshKey|$maxSide"
     images.get(key)?.let { return it }
@@ -126,15 +194,21 @@ private suspend fun loadArtworkBitmap(appContext: Context, url: String, refreshK
             runCatchingCancellable {
                 val dir = artworkDiskDir(appContext)
                 val name = artworkDiskName(key)
-                readArtworkDisk(dir, name, maxSide)?.also { images.put(key, it) }
-                    ?.let { return@runCatchingCancellable it }
-                val bytes = if (url.startsWith("http")) {
-                    val connection = URI.create(url.asNeteaseHttpsUrl().neteaseThumbnail(maxSide)).toURL().openConnection() as HttpURLConnection
-                    try { connection.connectTimeout = 12_000; connection.readTimeout = 25_000; connection.inputStream.use { it.readBytes() } }
-                    finally { connection.disconnect() }
-                } else appContext.contentResolver.openInputStream(Uri.parse(url))?.use { it.readBytes() } ?: return@runCatchingCancellable null
-                writeArtworkDisk(dir, name, bytes)
-                decodeArtwork(bytes, maxSide)?.also { images.put(key, it) }
+                val diskBitmap = readArtworkDisk(dir, name, maxSide)
+                if (diskBitmap != null) {
+                    images.put(key, diskBitmap)
+                    // 过期先行：旧图立刻返回显示，新鲜图后台回源、由 rememberArtworkBitmap 换上。
+                    if (System.currentTimeMillis() - artworkDownloadedAt(appContext, name, File(dir, name)) > ARTWORK_TTL_MS)
+                        requestArtworkRefresh(appContext, url, refreshKey, maxSide, key)
+                    return@runCatchingCancellable diskBitmap
+                }
+                // 跨尺寸借图：精确档没缓存时先借别的档顶上，精确图后台补。
+                val preview = readAnySizeArtworkDisk(appContext, url, refreshKey, maxSide)
+                if (preview != null) {
+                    requestArtworkRefresh(appContext, url, refreshKey, maxSide, key)
+                    return@runCatchingCancellable preview
+                }
+                downloadArtwork(appContext, url, refreshKey, maxSide, key)
             }.getOrNull()
         }.also { deferred ->
             artworkInFlight[key] = deferred
@@ -150,9 +224,17 @@ private suspend fun loadArtworkBitmap(appContext: Context, url: String, refreshK
 
 @Composable internal fun rememberArtworkBitmap(url: String?, refreshKey: Int? = null, maxSide: Int = 640): State<Bitmap?> {
     val context = LocalContext.current
-    return produceState<Bitmap?>(null, url, refreshKey, maxSide) {
+    // peek 先行：内存里已有（精确档或任意档）直接作初值，首帧不空白。
+    return produceState<Bitmap?>(
+        peekArtworkBitmap(url, refreshKey, maxSide) ?: peekAnyArtworkBitmap(url, refreshKey),
+        url, refreshKey, maxSide,
+    ) {
         if (url.isNullOrBlank()) return@produceState
-        value = loadArtworkBitmap(context.applicationContext, url, refreshKey, maxSide)
+        val appContext = context.applicationContext
+        value = loadArtworkBitmap(appContext, url, refreshKey, maxSide) ?: value
+        // 过期回源 / 跨尺寸补精确图完成后换上新图（任务在共享作用域，等待者取消不影响它）。
+        val key = "$url|$refreshKey|$maxSide"
+        artworkRefreshes[key]?.let { pending -> pending.await()?.let { value = it } }
     }
 }
 @Composable internal fun <T> musicMotion(responseMillis: Int = 320): FiniteAnimationSpec<T> =
@@ -171,7 +253,7 @@ internal object ArtworkColorSampler {
     }
 }
 @Composable internal fun AccountAvatar(account: NeteaseAccount?, size: Dp) {
-    val bitmap by rememberArtworkBitmap(account?.avatarUrl)
+    val bitmap by rememberArtworkBitmap(account?.avatarUrl, maxSide = 256)
     Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap!!.asImageBitmap(), "账号头像", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(Icons.Default.Person, "账号头像", Modifier.size(size * .5f))

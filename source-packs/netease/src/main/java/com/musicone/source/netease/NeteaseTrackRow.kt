@@ -22,7 +22,7 @@ import com.musicone.source.sdk.SourcePlayerState
     var menu by remember(track.id) { mutableStateOf(false) }
     val state = owner.environment.host.playerState?.collectAsState()?.value ?: SourcePlayerState()
     val current = state.sourceId == NETEASE_SOURCE_ID && state.stableTrackId == track.id
-    val bitmap by rememberArtworkBitmap(track.artworkUrl)
+    val bitmap by rememberArtworkBitmap(track.artworkUrl, maxSide = 256)
     val activeColor = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = { if (selected != null) onSelect?.invoke() else onClick() },
         onLongClick = { if (onSelect != null) onSelect() else menu = true }).padding(horizontal = 10.dp, vertical = 9.dp),
