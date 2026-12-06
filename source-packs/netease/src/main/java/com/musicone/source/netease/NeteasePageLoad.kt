@@ -40,6 +40,11 @@ internal class NeteasePageLoad<T>(private val initial: T) {
         return next
     }
 
+    /** 磁盘快照种子：仅当当前仍是初始空值且没有请求在飞时才填入，不覆盖网络已回的结果。 */
+    fun seed(value: T) {
+        if (!loading && this.value == initial) this.value = value
+    }
+
     fun clear() {
         generation++
         task?.cancel()

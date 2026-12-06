@@ -51,6 +51,39 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
             a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
     }
     private val library = NeteasePageLoad<List<NeteasePlaylist>>(emptyList())
+    // 首页/曲库磁盘快照：进程重启后先种子上次内容再等网络刷新（见 NeteaseHomeSnapshot）。
+    private val homeSnapshotStore by lazy {
+        NeteaseHomeSnapshotStore(java.io.File(environment.dataDirectory, "netease_home_snapshot.json"))
+    }
+    @Volatile private var snapshotRestoreAttempted = false
+    private fun restoreHomeSnapshotIfNeeded() {
+        if (snapshotRestoreAttempted) return
+        snapshotRestoreAttempted = true
+        val userId = account?.userId.orEmpty()
+        if (userId.isBlank()) return
+        val expected = revision.get()
+        scope.launch {
+            val snapshot = withContext(Dispatchers.IO) { homeSnapshotStore.read(userId) } ?: return@launch
+            if (closed || revision.get() != expected) return@launch
+            homePlaylists.seed(snapshot.homePlaylists)
+            homeTracks.seed(snapshot.homeTracks)
+            library.seed(snapshot.library)
+        }
+    }
+    /** 网络结果回来后回写快照：刚回来的那一路用新鲜结果，其余路用当前内存值（load 返回时 value 尚未替换）。 */
+    private fun saveHomeSnapshot(
+        freshPlaylists: List<NeteasePlaylist>? = null,
+        freshTracks: List<NeteaseTrack>? = null,
+        freshLibrary: List<NeteasePlaylist>? = null,
+    ) {
+        val userId = account?.userId.orEmpty()
+        if (userId.isBlank()) return
+        val snapshot = NeteaseHomeSnapshot(userId, System.currentTimeMillis(),
+            freshPlaylists ?: homePlaylists.value,
+            freshTracks ?: homeTracks.value,
+            freshLibrary ?: library.value)
+        scope.launch(Dispatchers.IO) { homeSnapshotStore.write(snapshot) }
+    }
     val recommendations get() = homePlaylists.value
     val recommendedTracks get() = homeTracks.value
     val catalog get() = NeteaseCatalogState(library.value, library.loading, library.error)
@@ -112,6 +145,7 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
     }
     fun reloadSession() { account = readAccount(); revision.incrementAndGet(); resetPageData() }
     private fun resetPageData() {
+        snapshotRestoreAttempted = false
         homePlaylists.clear(); homeTracks.clear(); library.clear(); homePage = 0
         searchTracks = emptyList(); selectedPlaylist = null; playlistPage = null
         playlistCache.clear()
@@ -129,6 +163,7 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
     }
     fun refreshHome(next: Boolean = false) {
         check()
+        restoreHomeSnapshotIfNeeded()
         val expected = revision.get(); val cookie = credential(); val vip = account?.hasVipAccess == true
         if (next && (homePlaylists.loading || homeTracks.loading)) return
         // 切页回来、从后台返回都会重新触发自动加载；同一天内已有数据就不再刷新（手动换一批 next=true 不受限）。
@@ -139,16 +174,20 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
         val page = homePage
         homePlaylists.start(scope, expected, revision::get) {
             withContext(Dispatchers.IO) { api.recommendedPlaylists(cookie, page = page) }
+                .also { saveHomeSnapshot(freshPlaylists = it) }
         }
         homeTracks.start(scope, expected, revision::get) {
             withContext(Dispatchers.IO) { api.recommendedTracks(cookie, page, hasVipAccess = vip) }
+                .also { saveHomeSnapshot(freshTracks = it) }
         }
     }
     fun refreshLibrary(): Job {
         check()
+        restoreHomeSnapshotIfNeeded()
         val expected = revision.get(); val cookie = credential(); val user = account?.userId.orEmpty()
         return library.start(scope, expected, revision::get) {
             withContext(Dispatchers.IO) { api.userPlaylists(cookie, user) }
+                .also { saveHomeSnapshot(freshLibrary = it) }
         }
     }
     /** 首页“添加自定义歌单”：在网易云账号下新建歌单，成功后刷新 library 让新歌单出现在首页与“我的”页。 */
