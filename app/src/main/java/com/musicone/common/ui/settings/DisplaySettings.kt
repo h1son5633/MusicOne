@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /** 一级分组“显示”：歌词、播放页、外观与动效、页面与底栏四个二级分组。 */
