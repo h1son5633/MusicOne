@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
     var selected by remember { mutableStateOf(preferences.getString("quality", NeteaseQuality.LOSSLESS.name)) }
     var confirmLogout by remember { mutableStateOf(false) }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { SettingsHeader("网易云音乐设置") { owner.back() } }
+        item { SettingsHeader("网易云音乐设置") { if (!owner.back()) owner.environment.host.exitSource() } }
         item { Text("首选音质", style = MaterialTheme.typography.titleLarge) }
         items(NETEASE_AUDIO_QUALITIES.size) { index -> val quality = NETEASE_AUDIO_QUALITIES[index]
             Row(Modifier.fillMaxWidth().selectable(selected == quality.name) { selected = quality.name; check(preferences.edit().putString("quality", quality.name).commit()) },
