@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
-@Composable internal fun NeteaseHomeContent(owner: NeteasePackageState, actions: NeteaseTrackActions) {
+@Composable internal fun NeteaseHomeContent(owner: NeteasePackageState, actions: NeteaseTrackActions, visual: NeteaseProfileVisual) {
     var shelfPickerOpen by remember { mutableStateOf(false) }
     key(owner.dataRevision) {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -68,9 +68,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                 Icon(Icons.Default.PlayArrow, "打开私人FM", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        item(span = { GridItemSpan(maxLineSpan) }) { NeteaseMyPlaylistsSection(owner, onAddClick = { shelfPickerOpen = true }) }
+        item(span = { GridItemSpan(maxLineSpan) }) { NeteaseMyPlaylistsSection(owner, onAddClick = { shelfPickerOpen = true }, visual = visual) }
         item(span = { GridItemSpan(maxLineSpan) }) { NeteaseSectionHeading("推荐歌曲", if (owner.homeTracks.loading) "正在更新" else "今天可以听这些",
-            onRefresh = { owner.refreshHome(true) }, enabled = !owner.homePlaylists.loading && !owner.homeTracks.loading) }
+            onRefresh = { owner.refreshHome(true) }, enabled = !owner.homePlaylists.loading && !owner.homeTracks.loading, visual = visual) }
         if (owner.recommendedTracks.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text(if (owner.homeTracks.loading) "正在加载推荐歌曲…" else owner.homeTracks.error ?: "暂时无法加载推荐歌曲") }
         itemsIndexed(owner.recommendedTracks, key = { _, track -> track.id }) { index, track ->
             // 首页推荐保持原有不展示 VIP／付费角标规则，其他页面仍按真实权限显示。
@@ -81,25 +81,32 @@ import androidx.lifecycle.compose.LifecycleEventEffect
         owner.message?.let { text -> item(span = { GridItemSpan(maxLineSpan) }) { Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
     }
 }
-@Composable internal fun NeteaseSectionHeading(title: String, note: String, onRefresh: (() -> Unit)? = null, enabled: Boolean = true) {
+@Composable internal fun NeteaseSectionHeading(title: String, note: String, onRefresh: (() -> Unit)? = null, enabled: Boolean = true, visual: NeteaseProfileVisual? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleLarge.copy(letterSpacing = (-.5).sp))
             Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp) }
         if (onRefresh != null) {
-            // 玻璃质感：半透明底 + 细亮边 + 无投影，配色与宿主底部胶囊的玻璃取同一套。
+            // 玻璃质感：有全局背景图时采样身后背景做真模糊（NeteaseGlassFill）+ 同系罩色；
+            // 无图时回退半透明底 + 细亮边 + 无投影的老配方。配色与宿主底部胶囊的玻璃取同一套。
             val dark = MaterialTheme.colorScheme.background.luminance() < .3f
-            Button(onClick = onRefresh, enabled = enabled,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (dark) Color(0xFF242526).copy(alpha = .55f) else Color.White.copy(alpha = .55f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    disabledContainerColor = if (dark) Color(0xFF242526).copy(alpha = .35f) else Color.White.copy(alpha = .35f),
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = .16f) else Color(0xFFE0E2E6)),
-                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp)) {
-                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("刷新", fontSize = 13.sp)
+            val base = if (dark) Color(0xFF242526) else Color.White
+            val glassVisual = visual?.takeIf { it.bitmap != null }
+            Box {
+                if (glassVisual != null) NeteaseGlassFill(glassVisual, RoundedCornerShape(50),
+                    base.copy(alpha = if (enabled) .55f else .35f), Modifier.matchParentSize())
+                Button(onClick = onRefresh, enabled = enabled,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (glassVisual != null) Color.Transparent else base.copy(alpha = .55f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        disabledContainerColor = if (glassVisual != null) Color.Transparent else base.copy(alpha = .35f),
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = .16f) else Color(0xFFE0E2E6)),
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp)) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("刷新", fontSize = 13.sp)
+                }
             }
         }
     }
@@ -116,6 +123,7 @@ private fun Modifier.neteaseHomeEdgeLayout(edgeInset: Dp): Modifier =
     }
 
 @Composable private fun NeteaseRecommendations(owner: NeteasePackageState) {
+    val haptic = LocalHapticFeedback.current
     BoxWithConstraints(Modifier.fillMaxWidth().neteaseHomeEdgeLayout(20.dp)) {
         val contentWidth = maxWidth - 40.dp
         val compact = maxWidth < 600.dp
@@ -133,7 +141,10 @@ private fun Modifier.neteaseHomeEdgeLayout(edgeInset: Dp): Modifier =
                         Text(playlist.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(playlist.subtitle, color = Color.White.copy(alpha = .78f), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    FilledIconButton(onClick = { owner.action {
+                    FilledIconButton(onClick = {
+                        // 与私人 FM 行同款：播放触发 Confirm 震动，跟随系统触感开关。
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        owner.action {
                         val expected = owner.revision.get(); val cookie = owner.credential(); val vip = owner.account?.hasVipAccess == true
                         val full = withContext(Dispatchers.IO) { owner.api.playlistDetail(playlist.remoteId(), cookie, vip) }
                         owner.check(expected)
@@ -146,7 +157,7 @@ private fun Modifier.neteaseHomeEdgeLayout(edgeInset: Dp): Modifier =
     }
 }
 /** 首页「我的歌单」精选货架：只显示用户从选择器挑上架的自有歌单（owner.homeShelfPlaylists），不再自动罗列全部。 */
-@Composable private fun NeteaseMyPlaylistsSection(owner: NeteasePackageState, onAddClick: () -> Unit) {
+@Composable private fun NeteaseMyPlaylistsSection(owner: NeteasePackageState, onAddClick: () -> Unit, visual: NeteaseProfileVisual) {
     val shelf = owner.homeShelfPlaylists
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -155,17 +166,24 @@ private fun Modifier.neteaseHomeEdgeLayout(edgeInset: Dp): Modifier =
                 Text("你挑选到首页的网易云歌单", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
             }
             // 纯图标按钮（玻璃质感与本页“刷新”按钮同一套）：文字已按需求删除，无障碍标签保留。
+            // 有全局背景图时底下垫一层采样模糊（NeteaseGlassFill），按钮本体转透明；无图时用老配方。
             val dark = MaterialTheme.colorScheme.background.luminance() < .3f
-            Button(onClick = onAddClick,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (dark) Color(0xFF242526).copy(alpha = .55f) else Color.White.copy(alpha = .55f),
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = .16f) else Color(0xFFE0E2E6)),
-                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp)) {
-                Icon(Icons.Default.Add, "添加歌单到首页", Modifier.size(18.dp))
+            val base = if (dark) Color(0xFF242526) else Color.White
+            val glassVisual = visual.takeIf { it.bitmap != null }
+            Box {
+                if (glassVisual != null) NeteaseGlassFill(glassVisual, RoundedCornerShape(50),
+                    base.copy(alpha = .55f), Modifier.matchParentSize())
+                Button(onClick = onAddClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (glassVisual != null) Color.Transparent else base.copy(alpha = .55f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    border = BorderStroke(1.dp, if (dark) Color.White.copy(alpha = .16f) else Color(0xFFE0E2E6)),
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp)) {
+                    Icon(Icons.Default.Add, "添加歌单到首页", Modifier.size(18.dp))
+                }
             }
         }
         when {

@@ -2,6 +2,9 @@ package com.musicone.source.netease
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -61,6 +64,16 @@ internal object NeteaseProfileBackgroundStore {
     private const val FILE_NAME = "netease_custom_background.webp"
     private const val MAX_SIDE = 2_048
 
+    /**
+     * 全局背景版本号（进程内共享快照状态）：背景文件路径固定，改图后 URI 字符串不变，
+     * 只能靠版本号让读图缓存失效。改图/恢复统一在这里自增，任何页面（含与主页不同组合
+     * 实例的搜索浮层）读到它都会重组刷新，不再依赖发起修改的那个页面局部自增。
+     */
+    var globalRevision by mutableIntStateOf(0)
+        private set
+
+    private fun noteGlobalBackgroundChanged() { globalRevision++ }
+
     fun currentUri(context: Context): String? = backgroundFile(context)
         .takeIf { it.isFile && it.length() > 0L }
         ?.let(Uri::fromFile)
@@ -86,11 +99,13 @@ internal object NeteaseProfileBackgroundStore {
         val cropped = runCatching {
             Bitmap.createBitmap(source, rect.x, rect.y, rect.width, rect.height)
         }.getOrNull() ?: return@withContext false
-        try {
+        val saved = try {
             writeBitmap(backgroundFile(context, target), cropped)
         } finally {
             if (cropped !== source) cropped.recycle()
         }
+        if (saved && target == NeteaseBackgroundTarget.Global) noteGlobalBackgroundChanged()
+        saved
     }
 
     suspend fun import(context: Context, source: Uri): Boolean = withContext(Dispatchers.IO) {
@@ -111,7 +126,9 @@ internal object NeteaseProfileBackgroundStore {
 
     fun clear(context: Context, backgroundTarget: NeteaseBackgroundTarget): Boolean {
         val target = backgroundFile(context, backgroundTarget)
-        return !target.exists() || target.delete()
+        val cleared = !target.exists() || target.delete()
+        if (cleared && backgroundTarget == NeteaseBackgroundTarget.Global) noteGlobalBackgroundChanged()
+        return cleared
     }
 
     private fun backgroundFile(context: Context): File =

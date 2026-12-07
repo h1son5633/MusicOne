@@ -11,7 +11,7 @@ import com.musicone.source.sdk.*
 
 internal val LocalNeteaseReduceMotion = staticCompositionLocalOf { false }
 class NeteaseSourceEntry : SourceEntry, SourceMembershipProvider {
-    override val descriptor = SourceDescriptor(NETEASE_SOURCE_ID, "网易云音乐", SourceKind.MAIN, 17, "0.17",
+    override val descriptor = SourceDescriptor(NETEASE_SOURCE_ID, "网易云音乐", SourceKind.MAIN, 18, "0.18",
         setOf(SourceCapability.HOME, SourceCapability.SEARCH, SourceCapability.ACCOUNT, SourceCapability.PLAYLIST,
             SourceCapability.PLAYBACK, SourceCapability.LYRICS, SourceCapability.RADIO),
         useCustomPages = true, requiresLogin = true,
@@ -95,7 +95,7 @@ class NeteaseSourceEntry : SourceEntry, SourceMembershipProvider {
                         "playlist" -> NeteasePlaylistContent(owner, trackActions, background)
                         "recent" -> NeteaseRecentContent(owner, trackActions, background)
                         "settings" -> NeteaseSettingsContent(owner, authenticationService)
-                        else -> NeteaseHomeContent(owner, trackActions)
+                        else -> NeteaseHomeContent(owner, trackActions, background.visual)
                     }
                     if (active) { trackActions.Dialogs(); background.dialogContent() }
                 }
