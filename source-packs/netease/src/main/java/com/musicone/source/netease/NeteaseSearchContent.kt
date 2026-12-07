@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.dp
     // 展开层呈现时表面已盖住页头，顶部只需状态栏加少量留白；页内呈现时要让开宿主页头。
     Column(Modifier.fillMaxSize().padding(top = (if (overlay) 16.dp else 82.dp) + WindowInsets.statusBars.asPaddingValues().calculateTopPadding())) {
         OutlinedTextField(owner.searchQuery, { owner.searchQuery = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            shape = RoundedCornerShape(50),
             label = { Text("搜索歌曲、歌手") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { owner.search(owner.searchQuery) }),
             leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { IconButton(onClick = { owner.search("") }) { Icon(Icons.Default.Close, "清空搜索") } })
