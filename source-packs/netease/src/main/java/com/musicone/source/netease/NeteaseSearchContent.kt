@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
                     verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(owner.searchQuery, { owner.searchQuery = it }, modifier = Modifier.weight(1f).height(56.dp),
                         shape = RoundedCornerShape(50),
-                        label = { Text("搜索歌曲、歌手") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        placeholder = { Text("搜索歌曲、歌手") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { owner.search(owner.searchQuery) }),
                         trailingIcon = { IconButton(onClick = { owner.search("") }) { Icon(Icons.Default.Close, "清空搜索") } })
                     // 与输入框等高（56dp）的正圆搜索键：描边同输入框静止态（outline / 1dp），点按即搜索。
