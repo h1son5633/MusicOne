@@ -35,7 +35,7 @@ internal class NeteaseSourceServices(private val state: () -> NeteasePackageStat
         val order = listOf("STANDARD", "EXHIGH", "LOSSLESS", "HI_RES")
         return order.take((order.indexOf(normalizePreferredQuality(preferredId, null)).coerceAtLeast(0)) + 1).asReversed()
     }
-    private suspend fun <T> read(block: (NeteasePackageState, String, NeteaseAccount?) -> T): T {
+    private suspend fun <T> read(block: suspend (NeteasePackageState, String, NeteaseAccount?) -> T): T {
         val owner = state(); val revision = owner.revision.get(); val cookie = owner.credential(); val account = owner.account
         val value = try { withContext(Dispatchers.IO) { block(owner, cookie, account) } }
         catch (cancelled: CancellationException) { throw cancelled }
