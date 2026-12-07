@@ -27,6 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -197,10 +199,16 @@ internal fun MainSourcePlaylistSongMenuHost(
                 else levelProgress.animateTo(0f, if (reduceMotion) snap() else tween(340))
             }
 
-            // ---- FlClash 实色表面：深色 surfaceContainerHigh / 浅色 surfaceBright，无描边，单层柔影。 ----
             val darkMenu = MaterialTheme.colorScheme.surface.luminance() < .5f
-            val menuBackground = if (darkMenu) MaterialTheme.colorScheme.surfaceContainerHigh
-                else MaterialTheme.colorScheme.surfaceBright
+            // ---- 父卡背景：与底部迷你播放条同款玻璃（MusicOneBackdropGlass 采样后方页面、18dp 模糊、
+            // 同量级罩色）：深色 #242526×58% / 浅色白×28%（经典底栏白度）；采样不可用时回退播放条
+            // 同款实色兜底（深 #242526 / 浅 #F6F7F8）。子卡保持实色并比父卡感知底色深一档：
+            // 深色 surfaceContainer、浅色 surfaceContainerLow。父卡无描边、单层柔影维持原规格。 ----
+            val glassBase = Color(0xFF242526)
+            val parentGlassTint = if (darkMenu) glassBase.copy(alpha = .58f) else Color.White.copy(alpha = .28f)
+            val parentGlassFallback = if (darkMenu) glassBase else Color(0xFFF6F7F8)
+            val childBackground = if (darkMenu) MaterialTheme.colorScheme.surfaceContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow
             val shadowColor = Color.Black.copy(alpha = if (darkMenu) .177f else .118f)
             // 宽度内容驱动，钳制 160–280dp（FlClash _menuMinWidth/_menuMaxWidth）。
             val maxCardWidth = minOf(280.dp, (usableWidth - screenMargin * 2).coerceAtLeast(1.dp))
@@ -211,7 +219,9 @@ internal fun MainSourcePlaylistSongMenuHost(
             // 菜单完全关闭后清掉「添加到」行矩形：下次打开必须用当次布局测得的新位置当叠卡起点，
             // 不能沿用上次打开时（可能已滚动过）的旧矩形。
             LaunchedEffect(menu.expanded) {
-                if (!menu.expanded) addRowRect = Rect.Zero
+                // 打开即预热「添加到」目标歌单（open() 内部已先行触发，这里兜底其他展开路径；
+                // 预热内部有在途去重，不会重复加载）。
+                if (menu.expanded) menu.prefetchTargets() else addRowRect = Rect.Zero
             }
             val cardWidth = if (cardSize.width > 0) with(density) { cardSize.width.toDp() } else maxCardWidth
             val cardHeight = if (cardSize.height > 0) with(density) { cardSize.height.toDp() }
@@ -317,15 +327,19 @@ internal fun MainSourcePlaylistSongMenuHost(
                         .clickable(remember { MutableInteractionSource() }, null) {}) {
                         // 父卡：子菜单展开时以自身为轴缩 5% 并压暗（FlClash 叠卡的下层）。
                         Box(Modifier.graphicsLayer { this.scaleX = 1f - .05f * stackLevel; this.scaleY = 1f - .05f * stackLevel }) {
-                            Box(
-                                Modifier.onSizeChanged { cardSize = it
+                            MusicOneBackdropGlass(
+                                backdropLayer = backdrop, backdropBounds = bounds,
+                                modifier = Modifier.onSizeChanged { cardSize = it
                                     if (it.width > 0 && it.height > 0) cardMeasured = true }
                                     .onGloballyPositioned { menu.surfaceBounds = it.boundsInRoot() }
                                     .playerMenuSurfaceSnapshot(surface, menuRotation)
-                                    .shadow(16.dp, cardShape, ambientColor = shadowColor, spotColor = shadowColor)
-                                    .background(menuBackground, cardShape)
-                                    .clip(cardShape),
+                                    .shadow(16.dp, cardShape, ambientColor = shadowColor, spotColor = shadowColor),
+                                shape = cardShape, blurRadius = 18.dp,
+                                containerColor = parentGlassTint,
+                                fallbackColor = parentGlassFallback,
+                                border = null,
                             ) {
+                                Box(Modifier.clip(cardShape)) {
                                 Column(
                                     Modifier.songMenuPointerLock(chromeMoving || (!openedAsChoosing && menu.choosing))
                                         .widthIn(min = minCardWidth, max = maxCardWidth)
@@ -403,9 +417,11 @@ internal fun MainSourcePlaylistSongMenuHost(
                                         }
                                     }
                                 }
-                                // 父卡压暗罩：surface 色 alpha 随层级进度至 0.4（FlClash _levelFadeStep 上限）。
+                                // 父卡压暗罩：半透玻璃之上改用黑色罩，alpha 随层级进度至 0.3，
+                                // 深浅主题都只压暗不提亮，与玻璃底色不再互相打架。
                                 if (stackLevel > 0f) Box(Modifier.matchParentSize()
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = .4f * stackLevel)))
+                                    .background(Color.Black.copy(alpha = .3f * stackLevel)))
+                                }
                             }
                         }
                         // 点被盖住的父卡任意处 = 收回子卡（FlClash 同款交互）。
@@ -438,22 +454,39 @@ internal fun MainSourcePlaylistSongMenuHost(
                             val curWpx = rowRect.width + (childTargetWpx - rowRect.width) * level
                             val curHpx = rowRect.height + (childTargetHpx - rowRect.height) * level
                             val childShape = RoundedCornerShape((16f + 8f * level).dp)
-                            if (childReady) Box(Modifier.songMenuOverlay(
-                                    with(density) { curXpx.toDp() }, with(density) { curYpx.toDp() },
-                                    with(density) { curWpx.toDp() }, with(density) { curHpx.toDp() })
-                                .shadow(12.dp, childShape, ambientColor = shadowColor, spotColor = shadowColor)
-                                .background(menuBackground, childShape)
-                                .clip(childShape)
-                                .clickable(remember { MutableInteractionSource() }, null) {}) {
-                                Column(Modifier.fillMaxSize()) {
-                                    SongMenuChoosingHeader(menu, arrowRotation = 90f * level)
-                                    SongMenuDivider()
-                                    Column(Modifier.weight(1f)
-                                        .songMenuPointerLock(chromeMoving || levelProgress.isRunning)
-                                        .verticalScroll(rememberScrollState(), flingBehavior = fling.behavior)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                        .graphicsLayer { alpha = ((level - .05f) / .35f).coerceIn(0f, 1f) }) {
-                                        SongMenuChoosingRows(menu, onChanged)
+                            if (childReady) {
+                                // 底板：只有阴影与背景的空盒，按当前窗口（cur 矩形）逐帧绘制，成本可忽略；
+                                // 内容不在这一层，窗口怎么变都不牵动歌单行测量。
+                                Box(Modifier.songMenuOverlay(
+                                        with(density) { curXpx.toDp() }, with(density) { curYpx.toDp() },
+                                        with(density) { curWpx.toDp() }, with(density) { curHpx.toDp() })
+                                    .shadow(12.dp, childShape, ambientColor = shadowColor, spotColor = shadowColor)
+                                    .background(childBackground, childShape)
+                                    .clip(childShape))
+                                // 内容：按最终尺寸只测一次，右缘与窗口右缘对齐放置（生长轨迹与旧实现
+                                // 逐点一致），绘制期用 clipRect 只露出当前窗口——动画期间歌单行零重测、
+                                // 零重排，行内的成员核对等异步工作也只在内容首次组合时启动一次，
+                                // 不与展开动画抢帧。窗口外的命中由动画期指针锁统一吞掉，落定后恢复。
+                                Box(Modifier.songMenuOverlay(
+                                        with(density) { (curXpx + curWpx - childTargetWpx).toDp() }, with(density) { curYpx.toDp() },
+                                        with(density) { childTargetWpx.toDp() }, with(density) { childTargetHpx.toDp() })
+                                    .drawWithContent {
+                                        clipRect(childTargetWpx - curWpx, 0f, childTargetWpx, curHpx) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    }
+                                    .songMenuPointerLock(chromeMoving || levelProgress.isRunning)
+                                    .clickable(remember { MutableInteractionSource() }, null) {}) {
+                                    Column(Modifier.fillMaxSize()) {
+                                        SongMenuChoosingHeader(menu, arrowRotation = 90f * level)
+                                        SongMenuDivider()
+                                        Column(Modifier.weight(1f)
+                                            .songMenuPointerLock(chromeMoving || levelProgress.isRunning)
+                                            .verticalScroll(rememberScrollState(), flingBehavior = fling.behavior)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            .graphicsLayer { alpha = ((level - .05f) / .35f).coerceIn(0f, 1f) }) {
+                                            SongMenuChoosingRows(menu, onChanged)
+                                        }
                                     }
                                 }
                             }

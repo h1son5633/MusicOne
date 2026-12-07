@@ -139,6 +139,7 @@ internal class MainSourcePlaylistSongMenuState(
         choosingArtist = false
         targetLoader.cancel()
         expanded = true
+        prefetchTargets()
         if (!fromLyricsTitle && song.source != MusicSource.LOCAL && (song.artistRefs.isEmpty() || song.albumId.isBlank())) launchRequest {
             val entry = SourcePackageController.get(preferences.applicationContext).running(song.source.id)?.entry
             val resolved = entry?.mediaPlayback?.enrich(song.toSourceTrack())?.toMusicTrack()
@@ -176,10 +177,26 @@ internal class MainSourcePlaylistSongMenuState(
     fun choose() {
         choosing = true
         message = null
+        loadTargets()
+    }
+
+    /**
+     * 菜单打开即预热目标歌单：点「添加到」时缓存/刷新多半已经落地，子卡行数与目标高度稳定，
+     * 不再在展开动画中途跳变。加载已在途时不重复触发；失败提示只在已进入选择页时才露出，
+     * 避免一级菜单平白挂一条与当前操作无关的报错。
+     */
+    fun prefetchTargets() {
+        if (choosing || closing || targetLoader.loading) return
+        loadTargets()
+    }
+
+    private fun loadTargets() {
         val local = library?.state?.value?.manualAdditionTargets().orEmpty()
         val sources = targetSources ?: (batchTracks.ifEmpty { listOfNotNull(track) }).map { it.source }.distinct()
-        targets = local
-        targetLoader.load(local, sources, onTargets = { targets = it }, onMessage = { message = it })
+        // 已有预热结果时保留到刷新落地为止，不先缩回只剩本地歌单再涨回去。
+        if (targets.isEmpty()) targets = local
+        targetLoader.load(local, sources, onTargets = { targets = it },
+            onMessage = { if (choosing) message = it })
     }
 
     fun toggleTarget(target: MusicPlaylist, onChanged: (MusicPlaylist) -> Unit) {
