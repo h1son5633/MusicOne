@@ -55,12 +55,15 @@ import androidx.compose.ui.unit.dp
                         keyboardActions = KeyboardActions(onSearch = { owner.search(owner.searchQuery) }),
                         trailingIcon = { IconButton(onClick = { owner.search("") }) { Icon(Icons.Default.Close, "清空搜索") } })
                     // 与输入框等高（56dp）的正圆搜索键：描边同输入框静止态（outline / 1dp），点按即搜索。
+                    // 放大镜与描边同色（outline）；加载中换成同色细圈在原地转，搜完自动变回放大镜
+                    //（加载状态不再用输入框下方的整行长条呈现）。加载时 searchEnabled 为假，圆键保持不可点。
                     IconButton(onClick = { owner.search(owner.searchQuery) }, enabled = searchEnabled,
                         modifier = Modifier.size(56.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)) {
-                        Icon(Icons.Default.Search, "搜索")
+                        if (owner.loading) CircularProgressIndicator(Modifier.size(22.dp),
+                            color = MaterialTheme.colorScheme.outline, strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Search, "搜索", tint = MaterialTheme.colorScheme.outline)
                     }
                 }
-                if (owner.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 LazyColumn(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
                     items(owner.searchTracks, key = { it.id }) { track -> NeteaseTrackRow(owner, actions, track, onClick = { owner.play(owner.searchTracks, owner.searchTracks.indexOf(track)) }) }
                     if (owner.searchTracks.isEmpty() && !owner.loading) item { Text(owner.message ?: "输入关键词搜索音乐", Modifier.padding(20.dp)) }
