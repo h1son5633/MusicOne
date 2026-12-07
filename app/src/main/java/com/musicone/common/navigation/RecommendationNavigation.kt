@@ -109,6 +109,12 @@ internal fun RecommendationDestination(
         // 选定规则的第一个合格封面一经冻结，之后的对象替换（同图异 URL、资料库对象回潮）不再换键。
         // 渐进第一页的半成品在飞时不冻结（补齐/回滚都会换对象）：展示先跟随候选占位，落定后
         // 按规则一次冻死，一次访问内背景最多在第一页落定时换这一次。
+        // 落定前同样不冻结：入口壳对象经 SourceCollection.toMusicPlaylist() 映射时 tracks 恒为空，
+        // 而第一页要等 firstWithCache 的 LaunchedEffect 才到达——第一帧就冻，FIRST_TRACK 永远
+        // 拿不到第一首歌封面、静默回退歌单封面（私人雷达等推荐/资料库/搜索壳对象全部中招）。
+        // 故冻结必须等「已有落定数据可判」：正式页已到（page 非空且非 partial），或缓存已就位
+        // 且第一页尚未发布（page 为空时 displayed 即缓存本身，与行渲染同源）。模板/本地歌单的
+        // 入口对象自带 tracks 且 entry 初始页即该对象（partial=false），第一帧即满足、行为不变。
         val backdropSource = when (navigation.backdropOrigin) {
             PlaylistBackdropOrigin.HOME -> ExperiencePreferences.options.homePlaylistBackdropSource
             PlaylistBackdropOrigin.LIBRARY -> ExperiencePreferences.options.libraryPlaylistBackdropSource
@@ -127,7 +133,8 @@ internal fun RecommendationDestination(
             PlaylistBackdropSource.PLAYLIST -> ownArtworkUrl ?: firstTrackArtworkUrl
             PlaylistBackdropSource.FIRST_TRACK -> firstTrackArtworkUrl ?: ownArtworkUrl
         }
-        if (frozenBackdropUrl == null && paging.page?.partial != true) frozenBackdropUrl = backdropCandidate
+        val backdropDataSettled = paging.page?.partial == false || (paging.page == null && paging.cached != null)
+        if (frozenBackdropUrl == null && backdropDataSettled) frozenBackdropUrl = backdropCandidate
         val backdropUrl = frozenBackdropUrl ?: backdropCandidate
         val visuals = com.musicone.sourceintegration.SourcePackageController.get(context).running(playlist.source.id)?.entry?.visuals
         val visualRoute = com.musicone.source.sdk.SourceRoute("playlist", mapOf("id" to playlist.id, "owned" to playlist.isOwned.toString()))
