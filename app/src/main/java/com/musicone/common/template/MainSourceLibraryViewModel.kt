@@ -338,5 +338,6 @@ internal fun MusicPlaylist.withFavoriteChanges(changes: Map<String, Pair<MusicTr
     }.map { it.first }
     val updated = (if (isPlatformFavorites) additions.asReversed() else additions) + kept
     return copy(tracks = updated, count = (count + updated.size - tracks.size).coerceAtLeast(0),
-        artworkUrl = if (isPlatformFavorites) updated.firstOrNull()?.artworkUrl else artworkUrl)
+        artworkUrl = if (isPlatformFavorites) artworkUrl?.takeIf { it.isNotBlank() }
+            ?: updated.firstOrNull()?.artworkUrl else artworkUrl)
 }
