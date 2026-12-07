@@ -47,6 +47,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -155,6 +156,9 @@ internal fun rememberSourceBackdropVisual(
     }
 }
 
+/** 「背景模糊」百分比到渲染半径的线性映射：0% = 0dp（原观感），100% = 32dp。 */
+internal fun backdropBlurRadius(percent: Int): Dp = (percent.coerceIn(0, 100) * 32 / 100).dp
+
 @Composable
 internal fun SourceBackdrop(
     visual: SourceBackdropVisual,
@@ -166,6 +170,10 @@ internal fun SourceBackdrop(
     } else {
         Modifier.background(MaterialTheme.colorScheme.background)
     }
+    // 只糊图片层，保护渐变保持原样；「关闭模糊效果」总闸开启时强制为 0，与全仓模糊惯例一致。
+    // Modifier.blur 在 API 31 以下自动不生效，低版本保持原观感。默认 0% 即现状，升级零变化。
+    val options = ExperiencePreferences.options
+    val blurRadius = if (options.disableBlur) 0.dp else backdropBlurRadius(options.backdropBlurPercent)
     Box(modifier.then(placeholderModifier)) {
         Crossfade(
             targetState = visual.bitmap,
@@ -177,7 +185,8 @@ internal fun SourceBackdrop(
                 Image(
                     bitmap = it.asImageBitmap(),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize()
+                        .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier),
                     contentScale = ContentScale.Crop,
                 )
             }

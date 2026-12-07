@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 
 internal data class ExperienceOptions(
     val disableBlur: Boolean = false,
+    // 沉浸背景（歌单页/我的页等 SourceBackdrop）模糊程度 0–100%，0 = 不模糊（原观感）；线性映射 0–32dp。
+    val backdropBlurPercent: Int = 0,
     val disableLyricBlur: Boolean = false,
     val disablePlayerControlsBlur: Boolean = false,
     val reduceMotion: Boolean = false,
@@ -44,6 +46,7 @@ internal object ExperiencePreferences {
         preferences = store
         options = ExperienceOptions(
             disableBlur = store.getBoolean("disable_blur", false),
+            backdropBlurPercent = store.getInt("backdrop_blur_percent", 0).coerceIn(0, 100),
             disableLyricBlur = store.getBoolean("disable_lyric_blur", false),
             disablePlayerControlsBlur = store.getBoolean("disable_player_controls_blur", false),
             reduceMotion = store.getBoolean("reduce_motion", false),
@@ -69,6 +72,7 @@ internal object ExperiencePreferences {
     fun update(value: ExperienceOptions) {
         options = value
         preferences?.edit()?.putBoolean("disable_blur", value.disableBlur)
+            ?.putInt("backdrop_blur_percent", value.backdropBlurPercent.coerceIn(0, 100))
             ?.putBoolean("disable_lyric_blur", value.disableLyricBlur)
             ?.putBoolean("disable_player_controls_blur", value.disablePlayerControlsBlur)
             ?.putBoolean("reduce_motion", value.reduceMotion)

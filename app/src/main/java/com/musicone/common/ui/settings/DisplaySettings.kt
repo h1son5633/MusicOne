@@ -8,7 +8,16 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import kotlin.math.roundToInt
 
 /** 一级分组“显示”：歌词、播放页、外观与动效、页面与底栏四个二级分组。 */
 @Composable
@@ -54,6 +63,7 @@ internal fun DisplaySettings() {
             DisplaySetting("关闭模糊效果", "改用纯色背景，减少性能消耗", options.disableBlur) {
                 ExperiencePreferences.update(options.copy(disableBlur = it))
             }
+            BackdropBlurSetting()
             DisplaySetting("关闭播放控件及顶部模糊", "播放控件与顶栏改用纯色渐隐，不影响歌词模糊", options.disablePlayerControlsBlur) {
                 ExperiencePreferences.update(options.copy(disablePlayerControlsBlur = it))
             }
@@ -111,3 +121,32 @@ internal val SettingsRevealExit =
 @Composable
 private fun DisplaySetting(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) =
     SettingsSwitchRow(title, subtitle, checked, onChange)
+
+/** 背景模糊滑杆行：与开关行同边距，上行标题与当前百分比，下行整宽滑杆（0–100%，5% 一档）。 */
+@Composable
+private fun BackdropBlurSetting() {
+    val options = ExperiencePreferences.options
+    Column(Modifier.fillMaxWidth().padding(horizontal = SettingsRowInset, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("背景模糊", style = MaterialTheme.typography.titleMedium)
+                Text("歌单页与“我的”页背景图的模糊程度", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("${options.backdropBlurPercent}%", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+            value = options.backdropBlurPercent.toFloat(),
+            onValueChange = { value ->
+                val percent = value.roundToInt().coerceIn(0, 100)
+                if (percent != options.backdropBlurPercent) {
+                    ExperiencePreferences.update(options.copy(backdropBlurPercent = percent))
+                }
+            },
+            valueRange = 0f..100f,
+            steps = 19,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
