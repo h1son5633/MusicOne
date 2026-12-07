@@ -393,6 +393,14 @@ internal class NeteaseApiClient(
     fun playlistPage(playlist: NeteasePlaylist, cookie: String, hasVipAccess: Boolean, cursor: NeteaseTrackCursor?): NeteaseTrackPage =
         NeteasePlaylistPaging(::getJson, ::songDetails).page(playlist, cookie, hasVipAccess, cursor)
 
+    /** 第一页第一阶段（只发详情请求）：供渐进交付先出壳与预览页。 */
+    fun playlistFirstPagePreview(playlist: NeteasePlaylist, cookie: String, hasVipAccess: Boolean): NeteaseFirstPagePreview =
+        NeteasePlaylistPaging(::getJson, ::songDetails).preview(playlist, cookie, hasVipAccess)
+
+    /** 第一页第二阶段：补齐 [playlistFirstPagePreview] 的待补歌曲，得到完整第一页。 */
+    fun fillPlaylistFirstPage(preview: NeteaseFirstPagePreview, cookie: String, hasVipAccess: Boolean): NeteaseTrackPage =
+        NeteasePlaylistPaging(::getJson, ::songDetails).fill(preview, cookie, hasVipAccess)
+
     fun playlistTrackIds(id: String, cookie: String): Set<String> {
         requireNumericId(id, "歌单")
         val response = getJson("$PLAYLIST_API?id=${id.formEncoded()}&n=0&s=0", cookie)

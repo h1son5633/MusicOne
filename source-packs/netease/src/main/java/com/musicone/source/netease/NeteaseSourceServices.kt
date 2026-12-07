@@ -13,7 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class NeteaseSourceServices(private val state: () -> NeteasePackageState) : SourceDiscovery, SourceDailyRecommendations, SourceSearch,
-    SourceCollections, SourceFavorites, SourceCollectionEditing, SourceMediaPlayback, SourceLyricProvider, SourceTrackTheme, SourcePlaybackBehavior, SourceLyricBehavior, SourceCollectionReturnBehavior, SourcePlaybackSessionProvider {
+    SourceCollections, SourceCollectionTrackPreview, SourceFavorites, SourceCollectionEditing, SourceMediaPlayback, SourceLyricProvider, SourceTrackTheme, SourcePlaybackBehavior, SourceLyricBehavior, SourceCollectionReturnBehavior, SourcePlaybackSessionProvider {
     // 不再声明 refreshLibraryAfterAnyReturn：宿主从歌单页返回时不要同步刷新曲库，「我的」页只走手动刷新（SDK 默认 false）。
     private val listenReporter = NeteaseListenReporter(state)
     override val playbackSessions: SourcePlaybackSessionObserver get() = listenReporter
@@ -72,10 +72,12 @@ internal class NeteaseSourceServices(private val state: () -> NeteasePackageStat
     }
     override suspend fun detail(collection: SourceCollection): SourceCollection = read { owner, cookie, account ->
         val netease = collection.toNetease()
-        // 壳与第一页同源：缓存没有就直接拉第一页并回填缓存，不再单独发一次 playlistShell 请求（壳请求去重）。
+        // 壳与第一页同源：只发详情请求拿壳与第一页预览（待补名单挂起），补齐留给随后的
+        // tracks/tracksPreview，不再让壳请求替整页买单；单独发 playlistShell 的旧路同样避免（壳请求去重）。
         val playlist = owner.cachedFirstPage(netease)?.playlist
-            ?: owner.api.playlistPage(netease, cookie, account?.hasVipAccess == true, null)
-                .also { owner.storeFirstPage(netease, it) }.playlist
+            ?: owner.pendingFirstPage(netease)?.playlist
+            ?: owner.api.playlistFirstPagePreview(netease, cookie, account?.hasVipAccess == true)
+                .also { owner.storePendingFirstPage(netease, it) }.playlist
         playlist.toCollection(account?.userId)
     }
     override suspend fun tracks(collection: SourceCollection, request: SourceCursorRequest): SourcePage<SourceTrackDetails> = read { owner, cookie, account ->
@@ -85,11 +87,41 @@ internal class NeteaseSourceServices(private val state: () -> NeteasePackageStat
         } }
         val netease = collection.toNetease()
         val page = if (cursor == null) owner.cachedFirstPage(netease)
+            ?: fillPendingFirstPage(owner, netease, cookie, account?.hasVipAccess == true)
             ?: owner.api.playlistPage(netease, cookie, account?.hasVipAccess == true, null).also { owner.storeFirstPage(netease, it) }
             else owner.api.playlistPage(netease, cookie, account?.hasVipAccess == true, cursor)
-        val next = page.next?.let { JSONObject().put("offset", it.offset).put("ids", JSONArray(it.trackIds)).toString() }
-        SourcePage(page.playlist.tracks.map { it.toDetails(account?.userId) }, next)
+        page.toSourcePage(account?.userId)
     }
+    override suspend fun tracksPreview(collection: SourceCollection, request: SourceCursorRequest,
+        onPreview: suspend (SourcePage<SourceTrackDetails>) -> Unit): SourcePage<SourceTrackDetails> = read { owner, cookie, account ->
+        val netease = collection.toNetease()
+        val vip = account?.hasVipAccess == true
+        owner.cachedFirstPage(netease)?.let { cached -> return@read cached.toSourcePage(account?.userId) }
+        val preview = owner.pendingFirstPage(netease)
+            ?: owner.api.playlistFirstPagePreview(netease, cookie, vip).also { owner.storePendingFirstPage(netease, it) }
+        // 先推预览页（真歌原位、缺的原位占位），再补齐；补齐失败异常照常抛出，宿主会撤下预览页走既有报错/重试。
+        if (preview.missing.isNotEmpty()) {
+            onPreview(SourcePage(preview.previewTracks().map { it.toDetails(account?.userId) }, preview.next?.encoded()))
+        }
+        val filled = fillPendingFirstPage(owner, netease, cookie, vip)
+            ?: owner.cachedFirstPage(netease)
+            ?: owner.api.playlistPage(netease, cookie, vip, null).also { owner.storeFirstPage(netease, it) }
+        filled.toSourcePage(account?.userId)
+    }
+
+    /** 取走挂起的第一页预览并补齐成完整页（顺手回填第一页缓存）；没有挂起时返回 null。补齐失败时预览已取走即作废，异常原样抛出。 */
+    private fun fillPendingFirstPage(owner: NeteasePackageState, netease: NeteasePlaylist, cookie: String, vip: Boolean): NeteaseTrackPage? {
+        val preview = owner.takePendingFirstPage(netease) ?: return null
+        val filled = owner.api.fillPlaylistFirstPage(preview, cookie, vip)
+        owner.storeFirstPage(netease, filled)
+        return filled
+    }
+
+    private fun NeteaseTrackCursor.encoded(): String =
+        JSONObject().put("offset", offset).put("ids", JSONArray(trackIds)).toString()
+
+    private fun NeteaseTrackPage.toSourcePage(accountId: String?): SourcePage<SourceTrackDetails> =
+        SourcePage(playlist.tracks.map { it.toDetails(accountId) }, next?.encoded())
     override suspend fun isTrackFavorite(track: SourceTrackDetails): Boolean = read { owner, cookie, account ->
         track.stableId in owner.api.likedTrackIds(cookie, account?.userId.orEmpty())
     }

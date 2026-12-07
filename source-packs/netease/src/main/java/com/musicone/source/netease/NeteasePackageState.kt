@@ -148,6 +148,14 @@ internal class NeteasePackageState(val environment: SourceEnvironment) : AutoClo
         playlistCache[playlistCacheKey(playlist)] = CachedTrackPage(System.currentTimeMillis(), page)
     }
 
+    // 第一页预览挂起区：详情请求已回、补齐未发时暂存；补齐或作废后立即取走，绝不进上面的第一页缓存。
+    private val pendingFirstPages = mutableMapOf<String, NeteaseFirstPagePreview>()
+    fun pendingFirstPage(playlist: NeteasePlaylist): NeteaseFirstPagePreview? = pendingFirstPages[playlistCacheKey(playlist)]
+    fun storePendingFirstPage(playlist: NeteasePlaylist, preview: NeteaseFirstPagePreview) {
+        pendingFirstPages[playlistCacheKey(playlist)] = preview
+    }
+    fun takePendingFirstPage(playlist: NeteasePlaylist): NeteaseFirstPagePreview? = pendingFirstPages.remove(playlistCacheKey(playlist))
+
     fun check(expected: Long = revision.get()) { if (closed || revision.get() != expected) throw CancellationException("网易云任务已失效") }
     fun credential(): String = preferences.getString("session_netease_credential", "").orEmpty()
     fun deviceId(): String = preferences.getString("session_netease_device_id", "").orEmpty().ifBlank {

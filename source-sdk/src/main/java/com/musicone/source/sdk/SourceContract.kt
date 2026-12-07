@@ -48,6 +48,14 @@ data class SourceDescriptor(
 )
 
 data class TrackIdentity(val sourceId: String, val accountId: String?, val remoteId: String)
+
+/**
+ * 占位条目标记键（[SourceTrack.opaqueData]）：值为 "true" 时该条目只有身份、详情尚未补齐
+ * （见 [SourceCollectionTrackPreview] 的预览页）。宿主只能按加载态呈现占位行：不可播放、
+ * 不写本地缓存、不参与完整性判定；补齐后的正式条目不带此标记且身份与占位一致。
+ */
+const val SOURCE_PENDING_TRACK_KEY = "musicone.pendingTrack"
+
 data class SourceTrack(
     val identity: TrackIdentity,
     val title: String,

@@ -239,7 +239,7 @@ internal fun neteaseTrackAccess(
 private fun <T> JSONArray.mapObjects(transform: (JSONObject) -> T): List<T> =
     buildList { for (index in 0 until length()) add(transform(getJSONObject(index))) }
 
-private fun artworkColors(key: String): Pair<Long, Long> {
+internal fun artworkColors(key: String): Pair<Long, Long> {
     val palettes = listOf(
         0xFFE8706DL to 0xFF8B4258L,
         0xFF79B6C9L to 0xFF4A5C8DL,

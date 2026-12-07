@@ -3,6 +3,7 @@ package com.musicone
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import com.musicone.sourceintegration.isPendingTrackDetail
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -39,7 +40,8 @@ internal class PlaylistPageActions(
     }
 
     fun loadedSelectionTracks(): List<MusicTrack>? = entry.displayed?.let {
-        sortedPlaylistTracks(it.tracks, sort())
+        // 占位歌曲没有详情，不许进多选名单（拿去添加/入队会造出空壳条目）。
+        sortedPlaylistTracks(it.tracks.filterNot { track -> track.isPendingTrackDetail }, sort())
     }
 
     fun more() {
@@ -78,11 +80,15 @@ internal class PlaylistPageActions(
                     return@launch
                 }
                 val displayed = entry.displayed ?: playlist()
+                // 渐进第一页补齐未落定时，展示中混有占位歌曲：只播已到手的真歌（保持相对顺序），
+                // 占位不进队列；全量仍由 completeInBackground 补齐后并入，与「第一页先行」语义一致。
+                val ready = displayed.copy(tracks = displayed.tracks.filterNot { it.isPendingTrackDetail })
                 val trackInDisplayed = track == null ||
-                    displayed.tracks.any { it.id == track.id && it.source == track.source }
-                if (displayed.tracks.isNotEmpty() && trackInDisplayed) {
+                    (track?.isPendingTrackDetail != true &&
+                        ready.tracks.any { it.id == track.id && it.source == track.source })
+                if (ready.tracks.isNotEmpty() && trackInDisplayed) {
                     // 第一页先播：已展示的先响，不再串行等全部页面拉完；全量在后台补齐后并入队列。
-                    val sorted = displayed.copy(tracks = sortedPlaylistTracks(displayed.tracks, sort()))
+                    val sorted = ready.copy(tracks = sortedPlaylistTracks(ready.tracks, sort()))
                     val selected = track?.let { wanted -> sorted.tracks.first { it.id == wanted.id && it.source == wanted.source } }
                     preparePlayback()
                     if (selected != null) playback.playPlaylistTrack(sorted, selected)

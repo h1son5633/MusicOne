@@ -7,6 +7,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import com.musicone.sourceintegration.isPendingTrackDetail
 
 internal fun LazyListScope.playlistTrackItems(
     playlist: MusicPlaylist,
@@ -68,8 +70,14 @@ internal fun LazyListScope.playlistTrackItems(
             })
         }
     }
-    items(rows, key = { it.track.id }, contentType = { "playlist-track" }) { row ->
+    itemsIndexed(rows, key = { _, row -> row.track.id }, contentType = { _, _ -> "playlist-track" }) { index, row ->
         val track = row.track
+        // 渐进第一页的占位歌曲：与正式行同 key、同位置，只显示序号与加载态，不可点播；
+        // 补齐后正式行按同一 key 原位替换，列表不跳位不重排。
+        if (track.isPendingTrackDetail) {
+            PlaylistPendingTrackRow(index, Modifier.padding(horizontal = horizontalPadding))
+            return@itemsIndexed
+        }
         val content: @Composable () -> Unit = {
             PlaylistTrackRow(
                 track = track,
@@ -121,6 +129,32 @@ internal fun PlaylistTrackPlaceholder(modifier: Modifier) {
             Box(Modifier.size(48.dp))
         }
         HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .07f))
+    }
+}
+
+/**
+ * 渐进第一页的占位行：版式与正式行对齐（52dp 图位、9dp 纵距、同款分隔线），
+ * 只给序号与加载态，不显示任何伪造的标题/歌手；整行不可点击，补齐后原位换成正式行。
+ */
+@Composable
+internal fun PlaylistPendingTrackRow(index: Int, modifier: Modifier = Modifier) {
+    Column(modifier.playlistDetailReveal()) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f)),
+                contentAlignment = Alignment.Center) {
+                Text((index + 1).toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.fillMaxWidth(.46f).height(14.dp).clip(RoundedCornerShape(7.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .07f)))
+                Box(Modifier.fillMaxWidth(.28f).height(11.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .05f)))
+            }
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 2.dp)
+            }
+        }
+        HorizontalDivider(Modifier.padding(start = 64.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .1f))
     }
 }
 

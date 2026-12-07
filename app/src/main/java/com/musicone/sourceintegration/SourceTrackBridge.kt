@@ -64,6 +64,12 @@ internal fun SourceTrackDetails.toMusicTrack(): MusicTrack {
     )
 }
 
+/**
+ * 渐进第一页的占位歌曲（SDK 约定键 [SOURCE_PENDING_TRACK_KEY]，经 opaqueData 透传到 providerData）：
+ * 只有身份、没有标题等详情，不可播放、不入缓存，补齐后被同 id 的正式歌曲原位替换。
+ */
+internal val MusicTrack.isPendingTrackDetail: Boolean get() = providerData[SOURCE_PENDING_TRACK_KEY] == "true"
+
 internal fun MusicPlaylist.toSourceCollection(accountId: String? = sourceAccountId) = SourceCollection(
     identity = TrackIdentity(source.id, accountId, remoteId()), stableId = providerData[SOURCE_ORIGINAL_STABLE_ID] ?: id, title = title,
     subtitle = subtitle, description = description, count = count,

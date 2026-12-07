@@ -40,6 +40,11 @@ internal class PlaylistPagingEntry(playlist: MusicPlaylist) {
 
 /** 浏览只推进一页；完整操作复用同一游标与互斥锁，不并发重复拉取。 */
 internal class PlaylistPagingController(
+    /**
+     * 可选的渐进第一页拉取（置于首参：既有的尾随 lambda 构造仍绑定到末位的 [fetch]）：
+     * 拉取中可经回调推一页半成品先行展示，返回值仍是完整第一页；为 null 时第一页与普通拉取无异。
+     */
+    private val fetchFirst: (suspend (MusicPlaylist, onPartial: suspend (PlaylistTrackPage) -> Unit) -> PlaylistTrackPage)? = null,
     private val fetch: suspend (MusicPlaylist, PlaylistTrackCursor?) -> PlaylistTrackPage,
 ) {
     private val entries = mutableMapOf<String, PlaylistPagingEntry>()
@@ -79,28 +84,43 @@ internal class PlaylistPagingController(
         return target.mutex.withLock {
             checkCurrent(playlist, target)
             val previous = target.page
-            if (first && previous != null || !first && previous != null && previous.next == null) {
-                return@withLock requireNotNull(previous).playlist
+            // 半成品页只是拉取期间的临时展示：不能当作已加载结果短路返回，也不能作合并底稿
+            // （占位与真歌同 id，mergePlaylistTrackPage 的去重会让先到的占位顶掉真歌）。
+            val settled = previous?.takeUnless { it.partial }
+            if (first && settled != null || !first && settled != null && settled.next == null) {
+                return@withLock requireNotNull(settled).playlist
             }
             target.loading = true
             target.error = null
+            var partialPage: PlaylistTrackPage? = null
             try {
-                val incoming = fetch(previous?.playlist ?: playlist, previous?.next)
+                val incoming = if (first && fetchFirst != null) fetchFirst(settled?.playlist ?: playlist) { partial ->
+                    // 半成品只在第一页拉取期间发布；正式页仍以本次拉取的返回值为准。
+                    partialPage = partial
+                    target.page = partial
+                } else fetch(settled?.playlist ?: playlist, settled?.next)
                 currentCoroutineContext().ensureActive()
                 checkCurrent(playlist, target)
-                val merged = withContext(Dispatchers.Default) { mergePlaylistTrackPage(previous, incoming) }
+                val merged = withContext(Dispatchers.Default) { mergePlaylistTrackPage(settled, incoming) }
                 currentCoroutineContext().ensureActive()
                 checkCurrent(playlist, target)
                 target.page = merged
                 merged.playlist
             } catch (cancelled: CancellationException) {
+                rollbackPartial(target, partialPage, previous)
                 throw cancelled
             } catch (error: Throwable) {
+                rollbackPartial(target, partialPage, previous)
                 target.error = error.asUserMessage()
                 throw error
             } finally {
                 target.loading = false
             }
         }
+    }
+
+    /** 拉取失败或取消时撤下已发布的半成品页，回到拉取前状态：占位行不许留作死行，错误走既有提示/重试路径。 */
+    private fun rollbackPartial(target: PlaylistPagingEntry, partialPage: PlaylistTrackPage?, previous: PlaylistTrackPage?) {
+        if (partialPage != null && target.page === partialPage) target.page = previous
     }
 }

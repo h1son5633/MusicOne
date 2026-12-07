@@ -63,6 +63,20 @@ interface SourceCollections {
     suspend fun detail(collection: SourceCollection): SourceCollection
     suspend fun tracks(collection: SourceCollection, request: SourceCursorRequest): SourcePage<SourceTrackDetails>
 }
+
+/**
+ * 可选能力：集合第一页渐进交付。实现方在同一次调用内分两步走：先把已经完整的条目与
+ * 占位条目按最终位置组成预览页，经 [onPreview] 推出；再补齐占位并返回完整页，返回值与
+ * [SourceCollections.tracks] 的第一页完全一致。补齐失败必须抛异常，宿主会撤下预览页、
+ * 沿既有报错与重试路径处理，不会留下死占位。占位条目以 [SOURCE_PENDING_TRACK_KEY] 标记，
+ * 除身份与位置外不携带任何伪造信息（标题等留空）。未实现此接口的音源行为不变：
+ * 宿主只调用 [SourceCollections.tracks]，永远拿到完整页。
+ */
+interface SourceCollectionTrackPreview {
+    suspend fun tracksPreview(collection: SourceCollection, request: SourceCursorRequest,
+        onPreview: suspend (SourcePage<SourceTrackDetails>) -> Unit): SourcePage<SourceTrackDetails>
+}
+
 interface SourceFavorites {
     val supportsCollections: Boolean get() = false
     suspend fun favoriteTrackIds(): Set<String>? = null

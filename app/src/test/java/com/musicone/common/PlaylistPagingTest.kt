@@ -3,6 +3,7 @@ package com.musicone
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -110,6 +111,41 @@ class PlaylistPagingTest {
         val kugou = qq.copy(id = "kugou-daily", source = MusicSource.KUGOU)
         assertEquals(qq, loader.complete(qq))
         assertEquals(kugou, loader.complete(kugou))
+    }
+
+    @Test fun progressiveFirstPagePublishesThePartialThenSettlesOnTheFullPage() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val partialTracks = listOf(track(0), track(1))
+        val loader = PlaylistPagingController(
+            fetchFirst = { _, onPartial ->
+                onPartial(PlaylistTrackPage(shell.copy(tracks = partialTracks), PlaylistTrackCursor(2), partial = true))
+                gate.await()
+                page(0)
+            },
+            fetch = { _, cursor -> page(cursor?.offset ?: 0) },
+        )
+        val entry = loader.entry(shell)
+        val pending = async { loader.first(shell) }
+        while (entry.page?.partial != true) yield()
+        assertEquals(partialTracks, entry.displayed?.tracks)
+        gate.complete(Unit)
+        assertEquals(100, pending.await().tracks.size)
+        assertEquals(false, entry.page?.partial)
+        assertEquals(100, entry.page?.playlist?.tracks?.size)
+    }
+
+    @Test fun aFailedProgressiveFirstPageRollsThePartialBackAndKeepsTheError() = runBlocking {
+        val loader = PlaylistPagingController(
+            fetchFirst = { _, onPartial ->
+                onPartial(PlaylistTrackPage(shell.copy(tracks = listOf(track(0))), PlaylistTrackCursor(1), partial = true))
+                error("补齐失败")
+            },
+            fetch = { _, cursor -> page(cursor?.offset ?: 0) },
+        )
+        val entry = loader.entry(shell)
+        assertTrue(runCatching { loader.first(shell) }.isFailure)
+        assertNull(entry.page)
+        assertNotNull(entry.error)
     }
 
     @Test fun shortPagesUseTheActualServerCountAndKeepTheFirstCover() {

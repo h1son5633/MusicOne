@@ -8,7 +8,10 @@ internal fun NeteaseTrack.toDetails(account: String?): SourceTrackDetails {
         .put("album", album).put("durationMs", durationMs).put("artworkStart", artworkStart).put("artworkEnd", artworkEnd)
         .put("artworkMark", artworkMark).put("previewUrl", previewUrl).put("artworkUrl", artworkUrl)
         .put("badge", accessBadge?.name).put("trial", trialAvailable).put("playable", playable)
-    return SourceTrackDetails(SourceTrack(TrackIdentity(NETEASE_SOURCE_ID, account, remoteId()), title, listOf(artists), artworkUrl),
+    // 占位歌曲的标记转成 SDK 约定键放进 opaqueData，宿主据此按加载态呈现且不入缓存/播放。
+    val opaqueData = if (providerData[NETEASE_PENDING_TRACK_DATA] == "true")
+        mapOf(SOURCE_PENDING_TRACK_KEY to "true") else emptyMap()
+    return SourceTrackDetails(SourceTrack(TrackIdentity(NETEASE_SOURCE_ID, account, remoteId()), title, listOf(artists), artworkUrl, opaqueData),
         id, album, durationMs, SourceArtwork(artworkUrl, artworkStart, artworkEnd, artworkMark),
         access = TrackAccessInfo(when (accessBadge) { NeteaseAccessBadge.VIP -> TrackAccessBadge.MEMBERSHIP; NeteaseAccessBadge.PAID -> TrackAccessBadge.PURCHASE; null -> null },
             trialAvailable, playable, unavailableReason), qualities = NETEASE_AUDIO_QUALITIES.map { SourceAudioQuality(it.name, it.label) },

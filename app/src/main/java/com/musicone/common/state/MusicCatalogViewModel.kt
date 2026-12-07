@@ -39,7 +39,10 @@ internal class MusicCatalogViewModel(application: Application) : AndroidViewMode
     val state: StateFlow<MusicCatalogUiState> = _state.asStateFlow()
     private var selectedSource = MusicSource.NETEASE
     private var configurationKey = ""
-    val playlists = PlaylistPagingController(catalog::playlistPage)
+    val playlists = PlaylistPagingController(
+        fetchFirst = { playlist, onPartial -> catalog.playlistFirstPage(playlist, onPartial) },
+        fetch = catalog::playlistPage,
+    )
     private var playlistLoadJob: Job? = null
     private var recommendationsJob: Job? = null
     private var recommendedTracksJob: Job? = null

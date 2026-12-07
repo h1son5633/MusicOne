@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.musicone.sourceintegration.isPendingTrackDetail
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -34,17 +35,20 @@ internal suspend fun PlaylistPageActions.firstWithCache(cache: PlaylistDetailCac
     first()
     if (cache == null) return
     val page = entry.page ?: return
+    // 半成品页（渐进第一页拉取中）不许参与新鲜度判定；first() 返回时应已落定为正式页，这里只作兜底。
+    if (page.partial) return
     if (page.next == null) return
     val cached = entry.cached
     if (cached != null && playlistCacheStillFresh(cached, page.playlist)) entry.adoptCached() else remaining()
 }
 
-/** 歌单完整加载后回写缓存；内容没变不重写。 */
+/** 歌单完整加载后回写缓存；内容没变不重写。半成品页与含占位歌曲的列表一律不写，避免污染磁盘缓存。 */
 @Composable
 internal fun PlaylistDetailCacheSaveEffect(entry: PlaylistPagingEntry, cache: PlaylistDetailCache?, accountId: String?) {
-    val complete = entry.page?.takeIf { it.next == null }?.playlist
+    val complete = entry.page?.takeIf { it.next == null && !it.partial }?.playlist
     LaunchedEffect(entry, cache, complete) {
-        if (cache == null || complete == null || !playlistCacheNeedsSave(entry.cached, complete)) return@LaunchedEffect
+        if (cache == null || complete == null || complete.tracks.any { it.isPendingTrackDetail } ||
+            !playlistCacheNeedsSave(entry.cached, complete)) return@LaunchedEffect
         withContext(Dispatchers.IO) { cache.save(complete, accountId) }
         entry.cached = complete
     }

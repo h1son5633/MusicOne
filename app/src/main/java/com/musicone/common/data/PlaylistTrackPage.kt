@@ -4,7 +4,13 @@ internal const val PLAYLIST_TRACK_PAGE_SIZE = 100
 
 internal data class PlaylistTrackCursor(val offset: Int, val trackIds: List<String>? = null, val sourceCursor: String? = null)
 
-internal data class PlaylistTrackPage(val playlist: MusicPlaylist, val next: PlaylistTrackCursor? = null)
+/**
+ * @param partial true 表示渐进第一页的半成品（真歌原位 + 占位行）：只供拉取期间临时展示，
+ * 拉取落定后必被正式页替换、失败必回滚；不许写磁盘缓存、不许参与缓存新鲜度判定、
+ * 不许当作合并底稿（占位与真歌同 id，合并去重会让占位顶掉真歌）。
+ */
+internal data class PlaylistTrackPage(val playlist: MusicPlaylist, val next: PlaylistTrackCursor? = null,
+    val partial: Boolean = false)
 
 /** 页大小只限制单次请求；下一页按服务端原始条数推进，不能按去重后的歌曲数推进。 */
 internal fun nextPlaylistTrackCursor(

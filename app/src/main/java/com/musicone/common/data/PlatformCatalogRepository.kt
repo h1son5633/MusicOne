@@ -92,8 +92,36 @@ internal class PlatformCatalogRepository(context: Context) {
             check(it != cursor?.sourceCursor) { "音源歌单分页没有前进" }
             PlaylistTrackCursor((cursor?.offset ?: 0) + page.items.size, sourceCursor = it)
         }
+        return buildTrackPage(detail, playlist, page, next)
+    }
+
+    /**
+     * 第一页渐进拉取：音源实现了 [SourceCollectionTrackPreview] 时，先经 [onPartial] 推一页
+     * 半成品（真歌原位、缺的占位）供界面先行展示，补齐后返回完整第一页；未实现的音源与
+     * 普通第一页拉取完全一致。半成品页强制带游标且标 partial，未落定前不许被当完整页使用。
+     */
+    suspend fun playlistFirstPage(playlist: MusicPlaylist,
+        onPartial: suspend (PlaylistTrackPage) -> Unit): PlaylistTrackPage {
+        if (playlist.templateEntityReference() != null) return playlistPage(playlist, null)
+        val service = requireNotNull(entry(playlist.source).collections) { "此音源不支持歌单" }
+        val collection = playlist.toSourceCollection(account(playlist.source)?.account?.id)
+        val detail = service.detail(collection)
+        val request = SourceCursorRequest(null, PLAYLIST_TRACK_PAGE_SIZE)
+        val progressive = service as? SourceCollectionTrackPreview
+        val page = if (progressive != null) progressive.tracksPreview(detail, request) { preview ->
+            val previewNext = preview.nextCursor?.let { PlaylistTrackCursor(preview.items.size, sourceCursor = it) }
+                ?: PlaylistTrackCursor(preview.items.size)
+            onPartial(buildTrackPage(detail, playlist, preview, previewNext, partial = true))
+        } else service.tracks(detail, request)
+        val next = page.nextCursor?.let { PlaylistTrackCursor(page.items.size, sourceCursor = it) }
+        return buildTrackPage(detail, playlist, page, next)
+    }
+
+    private fun buildTrackPage(detail: SourceCollection, origin: MusicPlaylist,
+        page: SourcePage<SourceTrackDetails>, next: PlaylistTrackCursor?, partial: Boolean = false): PlaylistTrackPage {
         val value = detail.toMusicPlaylist(page.items.map { it.toMusicTrack() })
-        return PlaylistTrackPage(value.copy(providerData = value.providerData + playlist.providerData.filterKeys { it.startsWith("template") }), next)
+        return PlaylistTrackPage(value.copy(providerData = value.providerData +
+            origin.providerData.filterKeys { it.startsWith("template") }), next, partial)
     }
 }
 
