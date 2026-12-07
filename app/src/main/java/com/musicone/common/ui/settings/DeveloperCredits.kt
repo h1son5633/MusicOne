@@ -25,7 +25,7 @@ internal data class DeveloperCredit(
 
 // 开发者条目改为两个仓库：本改版的仓库在前，原项目主仓库在后；头像取仓库所有者头像，点击直达仓库页。
 internal val developerCredits = listOf(
-    DeveloperCredit("我的仓库", "h1son5633/MusicOne", "https://github.com/h1son5633", "https://github.com/h1son5633/MusicOne"),
+    DeveloperCredit("二次开发", "h1son5633/MusicOne", "https://github.com/h1son5633", "https://github.com/h1son5633/MusicOne"),
     DeveloperCredit("主仓库", "HGODLK/MusicOne", "https://github.com/HGODLK", "https://github.com/HGODLK/MusicOne"),
 )
 
