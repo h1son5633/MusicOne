@@ -54,8 +54,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -169,8 +167,9 @@ internal fun MainSourcePlaylistSongMenuHost(
 
             // ---- FlClash 式变形：从「…」按钮处以欠阻尼弹簧长出，退场 500ms 缩回，圆角由胶囊收方。 ----
             val openProgress = remember(menu) { Animatable(0f) }
-            val cornerProgress = remember(menu) { Animatable(0f) }
             val levelProgress = remember(menu) { Animatable(0f) }
+            // 首开时卡片真实尺寸测得之前不启动画：未测得就用兜底宽高定位，测得后位置会漂移一段。
+            var cardMeasured by remember(menu) { mutableStateOf(false) }
             // 打开瞬间若已在选择页（多选/长按收藏直达），一级卡直接呈现选择页，不走叠卡。
             var openedAsChoosing by remember(menu) { mutableStateOf(false) }
             var wasExpanded by remember(menu) { mutableStateOf(false) }
@@ -178,13 +177,8 @@ internal fun MainSourcePlaylistSongMenuHost(
                 if (menu.expanded && !wasExpanded) openedAsChoosing = menu.choosing
                 wasExpanded = menu.expanded
             }
-            LaunchedEffect(menu.expanded, menu.closing) {
-                if (menu.expanded && !menu.closing && openProgress.value < 1f) {
-                    launch {
-                        cornerProgress.snapTo(0f)
-                        if (!reduceMotion) delay(70)
-                        cornerProgress.animateTo(1f, if (reduceMotion) snap() else spring(dampingRatio = .75f, stiffness = 324f))
-                    }
+            LaunchedEffect(menu.expanded, menu.closing, cardMeasured, menu.editing) {
+                if (menu.expanded && !menu.closing && (cardMeasured || menu.editing) && openProgress.value < 1f) {
                     openProgress.animateTo(1f, if (reduceMotion) snap() else spring(dampingRatio = .754f, stiffness = 400f))
                 }
             }
@@ -214,6 +208,11 @@ internal fun MainSourcePlaylistSongMenuHost(
             var cardSize by remember(menu) { mutableStateOf(IntSize.Zero) }
             var stackCoordinates by remember(menu) { mutableStateOf<LayoutCoordinates?>(null) }
             var addRowRect by remember(menu) { mutableStateOf(Rect.Zero) }
+            // 菜单完全关闭后清掉「添加到」行矩形：下次打开必须用当次布局测得的新位置当叠卡起点，
+            // 不能沿用上次打开时（可能已滚动过）的旧矩形。
+            LaunchedEffect(menu.expanded) {
+                if (!menu.expanded) addRowRect = Rect.Zero
+            }
             val cardWidth = if (cardSize.width > 0) with(density) { cardSize.width.toDp() } else maxCardWidth
             val cardHeight = if (cardSize.height > 0) with(density) { cardSize.height.toDp() }
                 else minOf(320.dp, availableHeight)
@@ -225,7 +224,7 @@ internal fun MainSourcePlaylistSongMenuHost(
             val x by animateDpAsState(targetX, musicMotion(320), label = "歌曲菜单横向变换")
             val y by animateDpAsState(targetY, musicMotion(320), label = "歌曲菜单纵向变换")
             // 变形/退场/位置追平未结束前整卡不响应指针，避免用中间尺寸开页或回退。
-            val chromeMoving = menu.closing || openProgress.isRunning || cornerProgress.isRunning || levelProgress.isRunning ||
+            val chromeMoving = menu.closing || openProgress.isRunning || levelProgress.isRunning ||
                 abs(y.value - targetY.value) > .5f || abs(x.value - targetX.value) > .5f
             val contentHeight = if (avoidQueueRow) maxHeight else if (relatedOnly) availableHeight else
                 minOf(336.dp, (usableHeight - y - screenMargin).coerceAtLeast(80.dp))
@@ -254,7 +253,12 @@ internal fun MainSourcePlaylistSongMenuHost(
             } else 1f
             val cornerRadius = with(density) {
                 val capsule = (minOf(localAnchor.width, localAnchor.height).toDp() / 2).coerceAtLeast(0.dp)
-                capsule + (24.dp - capsule) * cornerProgress.value
+                // 圆角与缩放共用 openProgress 一个进度源：原先圆角是独立弹簧且收起时根本不回程，
+                // 卡片缩回按钮时圆角停在中途值，视觉上圆角与边缘脱节。
+                // 这里用 smoothstep 相位差模拟原「延迟 70ms + 慢弹簧」的展开手感，收起时同程回到胶囊。
+                val phase = ((progress - .15f) / .85f).coerceIn(0f, 1f)
+                val cornerT = phase * phase * (3f - 2f * phase)
+                capsule + (24.dp - capsule) * cornerT
             }
             val cardShape = RoundedCornerShape(cornerRadius)
             val blurRadiusPx = with(density) { 4.dp.toPx() } * (1f - progress)
@@ -314,7 +318,8 @@ internal fun MainSourcePlaylistSongMenuHost(
                         // 父卡：子菜单展开时以自身为轴缩 5% 并压暗（FlClash 叠卡的下层）。
                         Box(Modifier.graphicsLayer { this.scaleX = 1f - .05f * stackLevel; this.scaleY = 1f - .05f * stackLevel }) {
                             Box(
-                                Modifier.onSizeChanged { cardSize = it }
+                                Modifier.onSizeChanged { cardSize = it
+                                    if (it.width > 0 && it.height > 0) cardMeasured = true }
                                     .onGloballyPositioned { menu.surfaceBounds = it.boundsInRoot() }
                                     .playerMenuSurfaceSnapshot(surface, menuRotation)
                                     .shadow(16.dp, cardShape, ambientColor = shadowColor, spotColor = shadowColor)
@@ -408,9 +413,11 @@ internal fun MainSourcePlaylistSongMenuHost(
                             .clickable(remember { MutableInteractionSource() }, null) { if (!menu.busy) menu.back() })
                         if (!openedAsChoosing && (menu.choosing || level > 0f)) {
                             // 子卡：从「添加到」行矩形原地长出，右缘与父卡对齐钉住，逐层 ×1.12 放宽。
+                            // 行矩形必须用当次布局测得的真实值：未测得时不渲染子卡（测得后按当前层级
+                            // 进度接入，通常就在下一帧），绝不用兜底矩形在错误位置（曾落到屏幕中央）开场。
                             val eightPx = with(density) { 8.dp.toPx() }
-                            val rowRect = if (addRowRect.isEmpty) Rect(cardWpx - with(density) { 200.dp.toPx() }, 0f,
-                                cardWpx, with(density) { 44.dp.toPx() }) else addRowRect
+                            val rowRect = addRowRect
+                            val childReady = !rowRect.isEmpty && cardWpx > 0f
                             val childTargetWpx = (cardWpx * 1.12f)
                                 .coerceIn(with(density) { minCardWidth.toPx() }, with(density) { maxCardWidth.toPx() })
                             val childRowCount = menu.targets.size +
@@ -431,7 +438,7 @@ internal fun MainSourcePlaylistSongMenuHost(
                             val curWpx = rowRect.width + (childTargetWpx - rowRect.width) * level
                             val curHpx = rowRect.height + (childTargetHpx - rowRect.height) * level
                             val childShape = RoundedCornerShape((16f + 8f * level).dp)
-                            Box(Modifier.songMenuOverlay(
+                            if (childReady) Box(Modifier.songMenuOverlay(
                                     with(density) { curXpx.toDp() }, with(density) { curYpx.toDp() },
                                     with(density) { curWpx.toDp() }, with(density) { curHpx.toDp() })
                                 .shadow(12.dp, childShape, ambientColor = shadowColor, spotColor = shadowColor)

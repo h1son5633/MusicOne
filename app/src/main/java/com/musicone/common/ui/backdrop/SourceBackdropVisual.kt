@@ -115,11 +115,17 @@ internal fun rememberSourceBackdropVisual(
     placeholderEndArgb: Long? = null,
 ): SourceBackdropVisual {
     val imageUrl = sourceBackdropImageUri(customBackgroundUri)
-    val bitmap by rememberArtworkBitmap(
+    val loadedBitmap by rememberArtworkBitmap(
         imageUrl,
         refreshKey = customBackgroundRevision.takeIf { customBackgroundUri != null && it > 0 },
         maxSide = 1_600,
     )
+    // 背景交接保留（仅歌单页这类带占位渐变的用法）：图源变化、新图未到时先顶上一张已显示的图，
+    // 不让背景瞬间掉回占位渐变/主题底色；图源被清空（如恢复默认背景）时不保留，立即回到封面/占位。
+    // 全局背景控制器不传占位色，此保留不生效，行为与原来一致。
+    var retainedBitmap by remember(placeholderStartArgb, placeholderEndArgb) { mutableStateOf<Bitmap?>(null) }
+    if (loadedBitmap != null && loadedBitmap !== retainedBitmap) retainedBitmap = loadedBitmap
+    val bitmap = loadedBitmap ?: retainedBitmap.takeIf { imageUrl != null && placeholderStartArgb != null }
     val fallbackLuminance = MaterialTheme.colorScheme.background.luminance()
     val luminance = remember(bitmap, fallbackLuminance) {
         bitmap?.profileAverageLuminance() ?: fallbackLuminance

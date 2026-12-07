@@ -5,6 +5,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,12 +93,25 @@ internal fun RecommendationDestination(
     navigation.playlist?.let { original ->
         val paging = catalog.playlists.entry(original)
         val playlist = paging.displayed ?: original
+        // 背景在一次访问内只认一个权威来源：歌单自己的封面，进页第一帧起就不许换。
+        // 页面对象会被入口对象、缓存对象、详情对象轮流替换，而收藏歌单在资料库链里被改写成
+        // 「第一首歌的封面」（withFavoriteChanges），详情壳带来的又是歌单自己的 coverImgUrl——
+        // 背景若跟着当前对象走，就会在歌曲封面与歌单封面之间来回换键闪烁。
+        // 冻结规则：候选封面若是借来的（收藏歌单且与第一首歌封面同 URL）不作数，先用歌单
+        // 自己的渐变占位（artworkStart/End 按歌单 id 生成、各个对象一致）等详情封面到达；
+        // 第一个合格的封面一经选定即冻结，之后的对象替换（同图异 URL、资料库对象回潮）不再换键。
+        var frozenBackdropUrl by remember(playlist.id) { mutableStateOf<String?>(null) }
+        val ownArtworkUrl = playlist.artworkUrl?.takeIf { url ->
+            url.isNotBlank() && (!playlist.isAccountFavorites() ||
+                url != playlist.tracks.firstOrNull()?.artworkUrl)
+        }
+        if (frozenBackdropUrl == null) frozenBackdropUrl = ownArtworkUrl
         val visuals = com.musicone.sourceintegration.SourcePackageController.get(context).running(playlist.source.id)?.entry?.visuals
         val visualRoute = com.musicone.source.sdk.SourceRoute("playlist", mapOf("id" to playlist.id, "owned" to playlist.isOwned.toString()))
         val visualFlow = remember(visuals, visualRoute) { visuals?.observe(visualRoute) }
         val visualState = visualFlow?.collectAsStateWithLifecycle()?.value
         val playlistVisual = if (visuals == null) null else rememberSourceBackdropVisual(
-            customBackgroundUri = visualState?.backgroundUri ?: playlist.artworkUrl.takeIf { !playlist.isOwned },
+            customBackgroundUri = visualState?.backgroundUri ?: frozenBackdropUrl.takeIf { !playlist.isOwned },
             customBackgroundRevision = sourcePlaylistBackgroundRevision + (visualState?.revision ?: 0).toInt(),
             foregroundArgb = visualState?.foregroundArgb,
             placeholderStartArgb = playlist.artworkStart,
