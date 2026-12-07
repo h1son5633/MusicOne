@@ -11,7 +11,7 @@ import com.musicone.source.sdk.*
 
 internal val LocalNeteaseReduceMotion = staticCompositionLocalOf { false }
 class NeteaseSourceEntry : SourceEntry, SourceMembershipProvider {
-    override val descriptor = SourceDescriptor(NETEASE_SOURCE_ID, "网易云音乐", SourceKind.MAIN, 13, "0.13",
+    override val descriptor = SourceDescriptor(NETEASE_SOURCE_ID, "网易云音乐", SourceKind.MAIN, 14, "0.14",
         setOf(SourceCapability.HOME, SourceCapability.SEARCH, SourceCapability.ACCOUNT, SourceCapability.PLAYLIST,
             SourceCapability.PLAYBACK, SourceCapability.LYRICS, SourceCapability.RADIO),
         useCustomPages = true, requiresLogin = true,
@@ -75,7 +75,7 @@ class NeteaseSourceEntry : SourceEntry, SourceMembershipProvider {
                 Box(Modifier.fillMaxSize()) {
                     if (route.page == "search-overlay") {
                         // 宿主展开层呈现：直接画搜索页，不动包内导航栈，底下的根页保持原样。
-                        NeteaseSearchContent(owner, trackActions, overlay = true)
+                        NeteaseSearchContent(owner, trackActions, background, overlay = true)
                     } else when (visiblePage) {
                         "authentication" -> loginPage.Content()
                         "my" -> {
@@ -91,7 +91,7 @@ class NeteaseSourceEntry : SourceEntry, SourceMembershipProvider {
                                 onOpenRecent = { owner.open("recent") }) }
                             if (owner.account == null) TextButton(onClick = { owner.open("authentication") }, modifier = Modifier.padding(top = 42.dp, start = 20.dp)) { Text("登录网易云音乐") }
                         }
-                        "search" -> NeteaseSearchContent(owner, trackActions)
+                        "search" -> NeteaseSearchContent(owner, trackActions, background)
                         "playlist" -> NeteasePlaylistContent(owner, trackActions, background)
                         "recent" -> NeteaseRecentContent(owner, trackActions, background)
                         "settings" -> NeteaseSettingsContent(owner, authenticationService)
