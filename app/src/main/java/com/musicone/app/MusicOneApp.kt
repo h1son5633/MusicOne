@@ -83,7 +83,7 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
     val pageInteraction = remember { PageInteractionActivity() }
     val rootSwipeLocks = remember { RootPageSwipeLocks() }
     val settingsMotion = rememberPageMotion(false, enterAnimation = PlayerEnterAnimation, exitAnimation = PlayerReturnAnimation)
-    val sourceSearchMotion = rememberPageMotion(false)
+    val sourceSearchMotion = rememberPageMotion(false, enterAnimation = PlayerEnterAnimation, exitAnimation = PlayerReturnAnimation)
     LaunchedEffect(platformState.selectedSource, platformState.account?.userId) { entityNavigation.clear() }
     val barMeasurements = remember { BottomBarMeasurements() }
     val playerMotion = rememberPageMotion(navigation.playerExpanded,
