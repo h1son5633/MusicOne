@@ -26,7 +26,15 @@ internal class NeteaseSourceVisuals(private val owner: () -> NeteasePackageState
     override suspend fun setCustomBackground(route: SourceRoute, croppedImageUri: String?) {
         val context = owner().environment.context
         val target = if (route.page == "playlist") NeteaseBackgroundTarget.Playlist(requireNotNull(route.arguments["id"])) else NeteaseBackgroundTarget.Global
-        if (croppedImageUri == null) check(NeteaseProfileBackgroundStore.clear(context, target)) { "背景恢复失败" }
+        if (croppedImageUri == null) {
+            // 与包内按钮同一语义：全局恢复 = 删光全部自定义背景缓存；歌单恢复只删该歌单一份。
+            val cleared = if (target == NeteaseBackgroundTarget.Global) {
+                NeteaseProfileBackgroundStore.clearAll(context)
+            } else {
+                NeteaseProfileBackgroundStore.clear(context, target)
+            }
+            check(cleared) { "背景恢复失败" }
+        }
         else {
             val bitmap = NeteaseProfileBackgroundStore.loadPreview(context, Uri.parse(croppedImageUri)) ?: error("无法读取背景图片")
             try {

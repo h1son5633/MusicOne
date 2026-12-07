@@ -74,6 +74,12 @@ internal object NeteaseProfileBackgroundStore {
 
     private fun noteGlobalBackgroundChanged() { globalRevision++ }
 
+    /** 歌单专属背景版本号：与 globalRevision 同理放进程内共享，清除/保存后任何页面的歌单背景缓存都失效。 */
+    var playlistRevision by mutableIntStateOf(0)
+        private set
+
+    private fun notePlaylistBackgroundChanged() { playlistRevision++ }
+
     fun currentUri(context: Context): String? = backgroundFile(context)
         .takeIf { it.isFile && it.length() > 0L }
         ?.let(Uri::fromFile)
@@ -105,6 +111,7 @@ internal object NeteaseProfileBackgroundStore {
             if (cropped !== source) cropped.recycle()
         }
         if (saved && target == NeteaseBackgroundTarget.Global) noteGlobalBackgroundChanged()
+        if (saved && target is NeteaseBackgroundTarget.Playlist) notePlaylistBackgroundChanged()
         saved
     }
 
@@ -128,6 +135,25 @@ internal object NeteaseProfileBackgroundStore {
         val target = backgroundFile(context, backgroundTarget)
         val cleared = !target.exists() || target.delete()
         if (cleared && backgroundTarget == NeteaseBackgroundTarget.Global) noteGlobalBackgroundChanged()
+        if (cleared && backgroundTarget is NeteaseBackgroundTarget.Playlist) notePlaylistBackgroundChanged()
+        return cleared
+    }
+
+    /**
+     * 「恢复默认背景」的彻底清除：全局图、全部歌单专属图、以及写入中断残留的 .tmp 一次删净，
+     * 含已无歌单对应的孤儿文件（本目录为背景功能专用，按文件名规律扫盘即可全覆盖）。
+     * 只删应用私有目录里的裁剪成品，绝不碰用户相册原图。无论盘上是否有文件都自增两个版本号，
+     * 保证内存里的 visual/bitmap 缓存一律失效，不再供出已删的旧图。
+     */
+    fun clearAll(context: Context): Boolean {
+        val directory = File(context.filesDir, DIRECTORY)
+        var cleared = true
+        directory.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name == FILE_NAME || file.name.startsWith("netease_playlist_") ||
+                    file.name.endsWith(".webp.tmp")) && !file.delete()) cleared = false
+        }
+        noteGlobalBackgroundChanged()
+        notePlaylistBackgroundChanged()
         return cleared
     }
 

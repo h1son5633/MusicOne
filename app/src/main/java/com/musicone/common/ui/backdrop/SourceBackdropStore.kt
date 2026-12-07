@@ -114,6 +114,17 @@ internal object SourceBackdropStore {
         return !target.exists() || target.delete()
     }
 
+    /** 「恢复默认背景」时扫净本音源的全部背景缓存副本：全局图、全部歌单图与写入残留 .tmp（含孤儿文件）。 */
+    fun clearAll(context: Context, sourceId: String = MusicSource.LOCAL.id): Boolean {
+        val directory = sourceDirectory(context, sourceId)
+        var cleared = true
+        directory.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name == "global.webp" || file.name.startsWith("playlist_") ||
+                    file.name.endsWith(".webp.tmp")) && !file.delete()) cleared = false
+        }
+        return cleared
+    }
+
     private fun sourceDirectory(context: Context, sourceId: String): File {
         val digest = MessageDigest.getInstance("SHA-256").digest(sourceId.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
         val folder = File(File(context.filesDir, DIRECTORY), digest)

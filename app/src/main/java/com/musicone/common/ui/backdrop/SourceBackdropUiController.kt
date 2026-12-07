@@ -69,6 +69,13 @@ internal fun rememberSourceBackdropUiController(source: MusicSource): SourceBack
         scope.launch {
             try {
                 checkNotNull(visuals).setCustomBackground(targetRoute(target), null)
+                // 宿主侧裁剪缓存副本同步清除：全局恢复扫净本音源全部副本，歌单恢复只删该歌单一份，
+                // 否则「恢复默认」后旧图副本仍留在 source_backgrounds 目录里。
+                if (target is SourceBackdropTarget.Playlist) {
+                    SourceBackdropStore.clear(context.applicationContext, target, source.id)
+                } else {
+                    SourceBackdropStore.clearAll(context.applicationContext, source.id)
+                }
                 if (target is SourceBackdropTarget.Playlist) playlistRevision++ else globalRevision++
                 Toast.makeText(context, if (target is SourceBackdropTarget.Playlist) "已恢复全局背景" else "已恢复默认背景", Toast.LENGTH_SHORT).show()
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }

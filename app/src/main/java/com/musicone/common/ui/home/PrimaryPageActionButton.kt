@@ -69,7 +69,11 @@ internal fun PrimaryPageActionButton(page: MusicOnePage, pagerPosition: () -> Fl
                 fallbackColor = contentColor?.let { immersiveContainer }
                     ?: MaterialTheme.colorScheme.surfaceContainer,
                 // 设置页挂载期间保留展开前的真实玻璃，返回端点不重新采样即将卸载的页面。
-                backgroundSnapshot = settingsGlassSnapshot.takeIf { localMode || page == MusicOnePage.MY },
+                // 快照只在设置页挂载/转场时接管：常态必须直采 backdropLayer（与 HOME 搜索键同一路径），
+                // 否则 MY 齿轮键常态也走快照间接层，采样失效时只剩不透明兜底基色（沉浸路径下为纯黑）。
+                backgroundSnapshot = settingsGlassSnapshot.takeIf {
+                    (localMode || page == MusicOnePage.MY) && settingsMounted()
+                },
                 captureBackgroundSnapshot = !settingsMounted(),
             ) {
                 IconButton(

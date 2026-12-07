@@ -6,7 +6,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,7 +32,8 @@ internal fun rememberNeteaseBackgroundUiController(onChanged: () -> Unit = {}): 
     // 全局背景版本号读 Store 的进程内共享状态：搜索浮层等独立组合实例也能被改图动作唤醒重组，
     // 不再用本控制器实例的局部自增（从别的页面改图时局部值永远不动，浮层就会一直显示旧图）。
     val globalRevision = NeteaseProfileBackgroundStore.globalRevision
-    var playlistRevision by remember { mutableIntStateOf(0) }
+    // 歌单背景版本号同样读 Store 的共享状态（保存/清除都在 Store 内自增），本控制器不再自维护。
+    val playlistRevision = NeteaseProfileBackgroundStore.playlistRevision
     var pendingTarget by remember { mutableStateOf<NeteaseBackgroundTarget?>(null) }
     var cropRequest by remember { mutableStateOf<NeteaseBackgroundCropRequest?>(null) }
     val customGlobal = remember(globalRevision) {
@@ -56,10 +56,15 @@ internal fun rememberNeteaseBackgroundUiController(onChanged: () -> Unit = {}): 
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     val restore: (NeteaseBackgroundTarget) -> Unit = { target ->
-        if (NeteaseProfileBackgroundStore.clear(context.applicationContext, target)) {
+        // 「恢复默认背景」= 删光全部自定义背景缓存（全局 + 全部歌单专属 + 残留临时文件）；
+        // 单个歌单的「恢复全局背景」仍只删该歌单一份。版本号自增统一在 Store 内完成。
+        val cleared = if (target == NeteaseBackgroundTarget.Global) {
+            NeteaseProfileBackgroundStore.clearAll(context.applicationContext)
+        } else {
+            NeteaseProfileBackgroundStore.clear(context.applicationContext, target)
+        }
+        if (cleared) {
             onChanged()
-            // 全局版本号已由 Store.clear 统一自增，这里只处理歌单背景的局部版本号。
-            if (target is NeteaseBackgroundTarget.Playlist) playlistRevision++
             val message = if (target == NeteaseBackgroundTarget.Global) "已恢复默认背景" else "已恢复全局背景"
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
@@ -89,8 +94,7 @@ internal fun rememberNeteaseBackgroundUiController(onChanged: () -> Unit = {}): 
                             )
                             if (saved) {
                                 onChanged()
-                                // 全局版本号已由 Store.saveCrop 统一自增，这里只处理歌单背景的局部版本号。
-                                if (request.target is NeteaseBackgroundTarget.Playlist) playlistRevision++
+                                // 全局/歌单版本号都已由 Store.saveCrop 统一自增。
                                 Toast.makeText(context, "背景已更新", Toast.LENGTH_SHORT).show()
                             } else {
                                 Toast.makeText(context, "这张图片无法读取", Toast.LENGTH_SHORT).show()
