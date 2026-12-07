@@ -135,7 +135,13 @@ internal fun RecommendationDestination(
         }
         val backdropDataSettled = paging.page?.partial == false || (paging.page == null && paging.cached != null)
         if (frozenBackdropUrl == null && backdropDataSettled) frozenBackdropUrl = backdropCandidate
-        val backdropUrl = frozenBackdropUrl ?: backdropCandidate
+        // 落定前的垫图按模式区分：PLAYLIST 垫的与落定图同为歌单封面，不存在换图；
+        // FIRST_TRACK 若拿歌单封面垫，落定时须硬切成另一张第一首歌封面、等于闪一下，
+        // 故落定前传 null 走渐变占位（placeholderStart/End），落定后正图随图片加载淡入，
+        // 是「渐变→正图」的过渡，不是「错图→正图」的硬切。
+        val backdropUrl = frozenBackdropUrl ?: backdropCandidate.takeIf {
+            backdropDataSettled || backdropSource != PlaylistBackdropSource.FIRST_TRACK
+        }
         val visuals = com.musicone.sourceintegration.SourcePackageController.get(context).running(playlist.source.id)?.entry?.visuals
         val visualRoute = com.musicone.source.sdk.SourceRoute("playlist", mapOf("id" to playlist.id, "owned" to playlist.isOwned.toString()))
         val visualFlow = remember(visuals, visualRoute) { visuals?.observe(visualRoute) }
