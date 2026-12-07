@@ -258,7 +258,8 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
                     SourceBackdropForeground(sourceVisual.takeIf { globalSourceBackground }) {
                     Column(Modifier.fillMaxSize()) {
                         if (platformState.selectedSource == MusicSource.LOCAL) {
-                            LocalMusicScreen(state, barMeasurements.detailInset, recommendationNavigation::open, playSortedPlaylist) {
+                            LocalMusicScreen(state, barMeasurements.detailInset,
+                                { recommendationNavigation.open(it, PlaylistBackdropOrigin.LIBRARY) }, playSortedPlaylist) {
                                 settingsNavigation.origin = it
                                 settingsNavigation.openLibrary()
                             }
@@ -300,9 +301,11 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
                                         bottomInset = barMeasurements.homeInset,
                                         onChooseSource = { settingsNavigation.choosingSource = true },
                                         onOpenRecommendation = { playlist ->
-                                            recommendationNavigation.open(playlist)
+                                            recommendationNavigation.open(playlist, PlaylistBackdropOrigin.HOME)
                                         },
-                                        onOpenLoadedPlaylist = recommendationNavigation::open,
+                                        onOpenLoadedPlaylist = { playlist ->
+                                            recommendationNavigation.open(playlist, PlaylistBackdropOrigin.HOME)
+                                        },
                                         onPlayRecommendation = { playlist ->
                                             catalogViewModel.loadPlaylist(playlist, playSortedPlaylist, extendSortedPlaylist)
                                         },
@@ -315,7 +318,7 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
                                         barMeasurements.homeInset,
                                         settingsNavigation::openSettings,
                                         { playlist ->
-                                            recommendationNavigation.open(playlist)
+                                            recommendationNavigation.open(playlist, PlaylistBackdropOrigin.LIBRARY)
                                         },
                                         mainLibraryViewModel::refresh,
                                         { playlist ->
@@ -332,7 +335,7 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
                         mainSearchState, mainSearchViewModel, mainSearchMotion, state, barMeasurements.detailInset,
                         viewModel::playTrackNext,
                         { playlist ->
-                            recommendationNavigation.open(playlist)
+                            recommendationNavigation.open(playlist, PlaylistBackdropOrigin.HOME)
                         },
                         recommendationNavigation.motion.mounted || playerMotion.mounted,
                     )

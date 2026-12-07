@@ -10,6 +10,9 @@ internal data class ExperienceOptions(
     val disableBlur: Boolean = false,
     // 沉浸背景（歌单页/我的页等 SourceBackdrop）模糊程度 0–100%，0 = 不模糊（原观感）；线性映射 0–32dp。
     val backdropBlurPercent: Int = 0,
+    // 歌单详情页背景来源：从主页打开与从「我的」页打开各一份，默认歌单封面（5.4 冻结规则的原行为）。
+    val homePlaylistBackdropSource: PlaylistBackdropSource = PlaylistBackdropSource.PLAYLIST,
+    val libraryPlaylistBackdropSource: PlaylistBackdropSource = PlaylistBackdropSource.PLAYLIST,
     val disableLyricBlur: Boolean = false,
     val disablePlayerControlsBlur: Boolean = false,
     val reduceMotion: Boolean = false,
@@ -47,6 +50,8 @@ internal object ExperiencePreferences {
         options = ExperienceOptions(
             disableBlur = store.getBoolean("disable_blur", false),
             backdropBlurPercent = store.getInt("backdrop_blur_percent", 0).coerceIn(0, 100),
+            homePlaylistBackdropSource = PlaylistBackdropSource.fromStored(store.getString("home_playlist_backdrop_source", null)),
+            libraryPlaylistBackdropSource = PlaylistBackdropSource.fromStored(store.getString("library_playlist_backdrop_source", null)),
             disableLyricBlur = store.getBoolean("disable_lyric_blur", false),
             disablePlayerControlsBlur = store.getBoolean("disable_player_controls_blur", false),
             reduceMotion = store.getBoolean("reduce_motion", false),
@@ -73,6 +78,8 @@ internal object ExperiencePreferences {
         options = value
         preferences?.edit()?.putBoolean("disable_blur", value.disableBlur)
             ?.putInt("backdrop_blur_percent", value.backdropBlurPercent.coerceIn(0, 100))
+            ?.putString("home_playlist_backdrop_source", value.homePlaylistBackdropSource.storedValue)
+            ?.putString("library_playlist_backdrop_source", value.libraryPlaylistBackdropSource.storedValue)
             ?.putBoolean("disable_lyric_blur", value.disableLyricBlur)
             ?.putBoolean("disable_player_controls_blur", value.disablePlayerControlsBlur)
             ?.putBoolean("reduce_motion", value.reduceMotion)
