@@ -4,7 +4,6 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -30,10 +29,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -52,10 +56,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -172,6 +180,9 @@ internal fun MainSourcePlaylistSongMenuHost(
             val levelProgress = remember(menu) { Animatable(0f) }
             // 首开时卡片真实尺寸测得之前不启动画：未测得就用兜底宽高定位，测得后位置会漂移一段。
             var cardMeasured by remember(menu) { mutableStateOf(false) }
+            // 本次打开的位置是否已 snap 到锚点目标：openProgress 的启动门还要等它，
+            // 保证第一帧可见画面起位置就是最终停靠点（见下方 xAnim/yAnim 驱动）。
+            var menuPositioned by remember(menu) { mutableStateOf(false) }
             // 打开瞬间若已在选择页（多选/长按收藏直达），一级卡直接呈现选择页，不走叠卡。
             var openedAsChoosing by remember(menu) { mutableStateOf(false) }
             var wasExpanded by remember(menu) { mutableStateOf(false) }
@@ -179,8 +190,8 @@ internal fun MainSourcePlaylistSongMenuHost(
                 if (menu.expanded && !wasExpanded) openedAsChoosing = menu.choosing
                 wasExpanded = menu.expanded
             }
-            LaunchedEffect(menu.expanded, menu.closing, cardMeasured, menu.editing) {
-                if (menu.expanded && !menu.closing && (cardMeasured || menu.editing) && openProgress.value < 1f) {
+            LaunchedEffect(menu.expanded, menu.closing, cardMeasured, menu.editing, menuPositioned) {
+                if (menu.expanded && !menu.closing && (menuPositioned || menu.editing) && openProgress.value < 1f) {
                     openProgress.animateTo(1f, if (reduceMotion) snap() else spring(dampingRatio = .754f, stiffness = 400f))
                 }
             }
@@ -214,6 +225,11 @@ internal fun MainSourcePlaylistSongMenuHost(
             val maxCardWidth = minOf(280.dp, (usableWidth - screenMargin * 2).coerceAtLeast(1.dp))
             val minCardWidth = minOf(160.dp, maxCardWidth)
             var cardSize by remember(menu) { mutableStateOf(IntSize.Zero) }
+            // 几何尺寸：目标位置/缩放原点/缩放起点只认这一份。openProgress 运行期间冻结，
+            // 动画落定后才同步 cardSize——open() 的 enrich 中途换 track 会让内容行数变化、
+            // cardSize 跳变，若几何跟着实时重算，首开动画中途就会跳位；冻结后落定再温和补间。
+            var geometrySize by remember(menu) { mutableStateOf(IntSize.Zero) }
+            SideEffect { if (!openProgress.isRunning) geometrySize = cardSize }
             var stackCoordinates by remember(menu) { mutableStateOf<LayoutCoordinates?>(null) }
             var addRowRect by remember(menu) { mutableStateOf(Rect.Zero) }
             // 菜单完全关闭后清掉「添加到」行矩形：下次打开必须用当次布局测得的新位置当叠卡起点，
@@ -223,55 +239,62 @@ internal fun MainSourcePlaylistSongMenuHost(
                 // 预热内部有在途去重，不会重复加载）。
                 if (menu.expanded) menu.prefetchTargets() else addRowRect = Rect.Zero
             }
-            val cardWidth = if (cardSize.width > 0) with(density) { cardSize.width.toDp() } else maxCardWidth
-            val cardHeight = if (cardSize.height > 0) with(density) { cardSize.height.toDp() }
+            val cardWidth = if (geometrySize.width > 0) with(density) { geometrySize.width.toDp() } else maxCardWidth
+            val cardHeight = if (geometrySize.height > 0) with(density) { geometrySize.height.toDp() }
                 else minOf(320.dp, availableHeight)
             val targetX = with(density) { localAnchor.right.toDp() } - cardWidth
                 .coerceIn(leftInset + screenMargin, (leftInset + usableWidth - cardWidth - screenMargin).coerceAtLeast(leftInset + screenMargin))
             // overAnchorEnd：右缘与按钮右缘对齐，顶端盖住按钮顶部再上重叠 8dp，随后钳制进屏幕边距。
             val targetY = (with(density) { localAnchor.top.toDp() } - 8.dp)
                 .coerceIn(screenMargin, (usableHeight - cardHeight - screenMargin).coerceAtLeast(screenMargin))
-            val x by animateDpAsState(targetX, musicMotion(320), label = "歌曲菜单横向变换")
-            val y by animateDpAsState(targetY, musicMotion(320), label = "歌曲菜单纵向变换")
+            // 位置改用裸 Animatable 驱动（原 animateDpAsState 的初值在宿主首次组合时捕获：
+            // 那时 anchor 还是 Rect.Zero、卡片未测，初值是左上角钳制点，首开时位置要一边
+            // 补间追赶真实锚点一边等测完再改目标，卡片半路穿过屏幕中央；后续打开因动画值
+            // 与尺寸都留着才正常）。现在每次打开先等几何尺寸落定、把位置 snap 到目标再置
+            // menuPositioned 放行 openProgress，第一帧可见画面就在锚点旁；同一次打开内的
+            // 后续目标变化仍走原 320ms 补间，关闭后复位，下次打开重新 snap。
+            val xAnim = remember(menu) { Animatable(0.dp) }
+            val yAnim = remember(menu) { Animatable(0.dp) }
+            LaunchedEffect(menu.expanded, menu.closing, geometrySize, targetX, targetY) {
+                if (!menu.expanded) { menuPositioned = false; return@LaunchedEffect }
+                if (menu.closing) return@LaunchedEffect
+                if (!menuPositioned) {
+                    if (geometrySize.width > 0 && geometrySize.height > 0) {
+                        xAnim.snapTo(targetX); yAnim.snapTo(targetY); menuPositioned = true
+                    }
+                } else {
+                    launch { xAnim.animateTo(targetX, musicMotion(320)) }
+                    launch { yAnim.animateTo(targetY, musicMotion(320)) }
+                }
+            }
             // 变形/退场/位置追平未结束前整卡不响应指针，避免用中间尺寸开页或回退。
             val chromeMoving = menu.closing || openProgress.isRunning || levelProgress.isRunning ||
-                abs(y.value - targetY.value) > .5f || abs(x.value - targetX.value) > .5f
+                abs(yAnim.value.value - targetY.value) > .5f || abs(xAnim.value.value - targetX.value) > .5f
             val contentHeight = if (avoidQueueRow) maxHeight else if (relatedOnly) availableHeight else
-                minOf(336.dp, (usableHeight - y - screenMargin).coerceAtLeast(80.dp))
+                minOf(336.dp, (usableHeight - targetY - screenMargin).coerceAtLeast(80.dp))
             val fling = rememberPlayerVerticalFling(menuRotation)
             // 歌手头像跟随一级卡显隐：展开淡入，子卡压住时随父卡一同变淡。
             val artworkAlpha = remember { derivedStateOf { openProgress.value * (1f - levelProgress.value) } }
 
             val progress = openProgress.value
             val cardWpx = cardSize.width.toFloat()
-            val cardHpx = cardSize.height.toFloat()
-            val origin = if (avoidQueueRow || cardWpx <= 0f || cardHpx <= 0f)
-                qualityMenuTransformOrigin(localAnchor.center, localBounds)
-            else with(density) {
-                TransformOrigin(
-                    ((localAnchor.center.x - x.toPx()) / cardWpx).coerceIn(0f, 1f),
-                    ((localAnchor.center.y - y.toPx()) / cardHpx).coerceIn(0f, 1f),
-                )
+            // 圆角做成「活形状」：createOutline 在绘制阶段读 openProgress，与外层 graphicsLayer 里
+            // 同样在绘制阶段读的缩放/原点/透明/模糊严格同源同相位。原先圆角在组合阶段算好
+            // RoundedCornerShape 喂给 shadow/玻璃/裁剪，而缩放走绘制阶段——动画每帧都触发整棵
+            // 菜单重组，重组赶不上帧时圆角就比边缘慢一拍，500ms 快速缩回时错位最明显。
+            // smoothstep 相位仍模拟原「延迟展开」手感，收起时同程回到胶囊，与旧公式逐点一致。
+            val liveCardShape = remember(menu, localAnchor.width, localAnchor.height, openProgress) {
+                object : Shape {
+                    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+                        val p = openProgress.value
+                        val phase = ((p - .15f) / .85f).coerceIn(0f, 1f)
+                        val cornerT = phase * phase * (3f - 2f * phase)
+                        val capsulePx = (minOf(localAnchor.width, localAnchor.height) / 2f).coerceAtLeast(0f)
+                        val radiusPx = capsulePx + (with(density) { 24.dp.toPx() } - capsulePx) * cornerT
+                        return Outline.Rounded(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radiusPx)))
+                    }
+                }
             }
-            val scaleX = if (cardWpx > 0f) {
-                val start = (localAnchor.width / cardWpx).coerceIn(.02f, 1f)
-                start + (1f - start) * progress
-            } else 1f
-            val scaleY = if (cardHpx > 0f) {
-                val start = (localAnchor.height / cardHpx).coerceIn(.02f, 1f)
-                start + (1f - start) * progress
-            } else 1f
-            val cornerRadius = with(density) {
-                val capsule = (minOf(localAnchor.width, localAnchor.height).toDp() / 2).coerceAtLeast(0.dp)
-                // 圆角与缩放共用 openProgress 一个进度源：原先圆角是独立弹簧且收起时根本不回程，
-                // 卡片缩回按钮时圆角停在中途值，视觉上圆角与边缘脱节。
-                // 这里用 smoothstep 相位差模拟原「延迟 70ms + 慢弹簧」的展开手感，收起时同程回到胶囊。
-                val phase = ((progress - .15f) / .85f).coerceIn(0f, 1f)
-                val cornerT = phase * phase * (3f - 2f * phase)
-                capsule + (24.dp - capsule) * cornerT
-            }
-            val cardShape = RoundedCornerShape(cornerRadius)
-            val blurRadiusPx = with(density) { 4.dp.toPx() } * (1f - progress)
             val level = levelProgress.value
             // 直达选择页时一级卡本身就是子卡内容，不存在父卡压暗/拦截，层级视觉一律归零。
             val stackLevel = if (openedAsChoosing) 0f else level
@@ -311,17 +334,35 @@ internal fun MainSourcePlaylistSongMenuHost(
                     val stackPlacement = if (avoidQueueRow) {
                         val availableBounds = with(density) { Rect(leftInset.toPx(), 0f, (leftInset + usableWidth).toPx(), localBounds.height) }
                         Modifier.queueSongMenuPlacement(localAnchor, localBounds, availableBounds)
-                    } else Modifier.offset(x, y)
+                    } else Modifier.offset { IntOffset(xAnim.value.roundToPx(), yAnim.value.roundToPx()) }
                     Box(stackPlacement
                         .onGloballyPositioned { stackCoordinates = it }
                         .graphicsLayer {
-                            transformOrigin = origin
-                            this.scaleX = scaleX
-                            this.scaleY = scaleY
-                            alpha = progress
+                            // 缩放原点/缩放/透明/模糊全部在绘制阶段读同一批动画值：与活形状的
+                            // createOutline 同相位采样 openProgress，圆角与四边逐帧严丝合缝；
+                            // 位置用冻结的几何尺寸算原点，动画中途尺寸跳变不改原点。
+                            val p = openProgress.value
+                            val gw = geometrySize.width.toFloat()
+                            val gh = geometrySize.height.toFloat()
+                            transformOrigin = if (avoidQueueRow || gw <= 0f || gh <= 0f)
+                                qualityMenuTransformOrigin(localAnchor.center, localBounds)
+                            else TransformOrigin(
+                                ((localAnchor.center.x - xAnim.value.toPx()) / gw).coerceIn(0f, 1f),
+                                ((localAnchor.center.y - yAnim.value.toPx()) / gh).coerceIn(0f, 1f),
+                            )
+                            this.scaleX = if (gw > 0f) {
+                                val start = (localAnchor.width / gw).coerceIn(.02f, 1f)
+                                start + (1f - start) * p
+                            } else 1f
+                            this.scaleY = if (gh > 0f) {
+                                val start = (localAnchor.height / gh).coerceIn(.02f, 1f)
+                                start + (1f - start) * p
+                            } else 1f
+                            alpha = p
                             clip = false
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurRadiusPx > 0f) {
-                                renderEffect = BlurEffect(blurRadiusPx, blurRadiusPx, TileMode.Clamp)
+                            val blurPx = 4.dp.toPx() * (1f - p)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0f) {
+                                renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
                             }
                         }
                         .clickable(remember { MutableInteractionSource() }, null) {}) {
@@ -333,13 +374,13 @@ internal fun MainSourcePlaylistSongMenuHost(
                                     if (it.width > 0 && it.height > 0) cardMeasured = true }
                                     .onGloballyPositioned { menu.surfaceBounds = it.boundsInRoot() }
                                     .playerMenuSurfaceSnapshot(surface, menuRotation)
-                                    .shadow(16.dp, cardShape, ambientColor = shadowColor, spotColor = shadowColor),
-                                shape = cardShape, blurRadius = 18.dp,
+                                    .shadow(16.dp, liveCardShape, ambientColor = shadowColor, spotColor = shadowColor),
+                                shape = liveCardShape, blurRadius = 18.dp,
                                 containerColor = parentGlassTint,
                                 fallbackColor = parentGlassFallback,
                                 border = null,
                             ) {
-                                Box(Modifier.clip(cardShape)) {
+                                Box(Modifier.clip(liveCardShape)) {
                                 Column(
                                     Modifier.songMenuPointerLock(chromeMoving || (!openedAsChoosing && menu.choosing))
                                         .widthIn(min = minCardWidth, max = maxCardWidth)
@@ -444,7 +485,7 @@ internal fun MainSourcePlaylistSongMenuHost(
                             val childTargetXpx = cardWpx - childTargetWpx
                             val childTargetYpx = if (avoidQueueRow) rowRect.top - eightPx else {
                                 val topMarginPx = with(density) { screenMargin.toPx() }
-                                val yPx = with(density) { y.toPx() }
+                                val yPx = with(density) { targetY.toPx() }
                                 val usableHpx = with(density) { usableHeight.toPx() }
                                 (rowRect.top - eightPx).coerceIn(topMarginPx - yPx,
                                     (usableHpx - childTargetHpx - topMarginPx - yPx).coerceAtLeast(topMarginPx - yPx))
