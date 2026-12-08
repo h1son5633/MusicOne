@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -70,6 +71,12 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
     val mainLibraryState by mainLibraryViewModel.state.collectAsStateWithLifecycle()
     val sourceBackdrop = rememberSourceBackdropUiController(platformState.selectedSource)
     val sourceVisual = sourceBackdrop.visual
+    // 背景位图换新时递增的录制失效键：背景层录制是「内容重绘时顺带重录」，换背景后
+    // 若页面内容自身不再重绘，图层会一直留着旧背景像素，搜索玻璃采到的就是旧图。
+    // 在录制处的绘制阶段读它（与 layerRefresh 同机制），位图一到就强制触发一轮重绘，
+    // 让三重门在静止后把新背景补录进图层，而不是等下一次无关重绘顺带捎上。
+    val backdropBackgroundKey = remember { mutableIntStateOf(0) }
+    LaunchedEffect(sourceVisual?.bitmap) { backdropBackgroundKey.intValue++ }
     val globalSourceBackground = sourceBackdrop.hasCustomGlobal
     val immersiveSourceSurface = sourceVisual != null &&
         (globalSourceBackground ||
@@ -239,6 +246,7 @@ private fun MusicOneContent(viewModel: MusicPlaybackRuntime) {
                     .onGloballyPositioned { backdropBounds = it.boundsInRoot() }
                     .drawWithContent {
                         layerRefresh.value
+                        backdropBackgroundKey.intValue
                         // 交互中暂停背景层录制：滑动中每帧重录整页再给玻璃件模糊采样是掉帧大头。
                         // 改为快照式（FlClash 同理）：手指按住、列表滚动、左右滑页时都不重拍底图，
                         // 玻璃件继续采样上一张静止底图；页面静止（quiet）后的重绘会补录最新画面。

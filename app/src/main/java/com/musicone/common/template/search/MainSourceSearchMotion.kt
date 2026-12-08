@@ -58,22 +58,42 @@ internal fun rememberMainSourceSearchMotion(state: MainSourceSearchState, backdr
             return@LaunchedEffect
         }
         motion.fullMoving = true
-        // 首次展开前固化像素，而不是仅保存仍会随页面变化的图层引用。
-        if (state.full && motion.backdropSnapshot == null) {
+        val opening = state.full
+        if (opening) {
+            // 每次展开都先清后重拍固化像素，而不是仅保存仍会随页面变化的图层引用：
+            // 旧快照可能来自上一次展开（关闭动画中途被取消时，旧实现写在动画之后的
+            // 清理跑不到，旧图就留给了下一次），沿用它会整场供旧图，连下拉菜单阶段
+            // 的玻璃也先读快照、一起被污染。拍失败置 snapshotUnavailable 走底色兜底。
+            motion.backdropSnapshot = null
+            motion.snapshotUnavailable = false
             try { motion.backdropSnapshot = backdrop.toImageBitmap() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { motion.snapshotUnavailable = true }
         }
-        withFrameNanos { }
-        motion.full.animateTo(if (state.full) 1f else 0f,
-            if (state.full) PlayerEnterAnimation else PlayerReturnAnimation)
-        withFrameNanos { }
-        motion.resultsReady = state.full
-        motion.fullMoving = false
-        if (!state.full) {
-            motion.backdropSnapshot = null
-            motion.snapshotUnavailable = false
-            motion.frozenMenuSize = null
+        try {
+            withFrameNanos { }
+            motion.full.animateTo(if (state.full) 1f else 0f,
+                if (state.full) PlayerEnterAnimation else PlayerReturnAnimation)
+            withFrameNanos { }
+            motion.resultsReady = state.full
+            motion.fullMoving = false
+        } finally {
+            // 清理只由「关闭轮」的效果在 finally 里做：旧实现把清理写在动画之后，
+            // 关闭动画中途被取消（快速重开、离页、重组销毁）时根本跑不到，旧快照
+            // 与冻结尺寸就残留给下一次展开。带两重守卫——本轮是打开轮时不清
+            // （它的快照要留给紧接着的关闭动画继续冻结显示，关闭轮会负责清）；
+            // 本轮是关闭轮但已被重开接管（state.full 已变回 true）时也不清，
+            // 新一轮展开自己负责重拍，不许误删它刚拍的快照。冻结尺寸只在动画
+            // 真正落到 0 后才解冻，半途取消时留给接管的关闭动画继续用。
+            if (!opening && !state.full) {
+                motion.resultsReady = false
+                motion.backdropSnapshot = null
+                motion.snapshotUnavailable = false
+                if (motion.full.value == 0f) {
+                    motion.fullMoving = false
+                    motion.frozenMenuSize = null
+                }
+            }
         }
     }
     return motion
